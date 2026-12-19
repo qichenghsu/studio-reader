@@ -907,8 +907,33 @@ globalThis.StudioLines=(()=>{
   }
   return n
  }
- function mirrored(state,ranges=[]){
+ // A comment paints only the presentation mirror. Keep the underlying
+ // raw string, native input, layout slots and review identifiers untouched.
+ function mirrored(state,ranges=[],notes=[]){
   const {raw,slots}=state;
+  const keysAt=new Map(),pins=new Map(),leaders=[];
+  const add=(map,at,key)=>{
+   if(!map.has(at))map.set(at,[]);
+   if(!map.get(at).includes(key))map.get(at).push(key)
+  };
+  for(const {key,from,to,leading} of notes){
+   if(leading)leaders.push(key);
+   if(from===to&&!leading)add(pins,from,key);
+   for(let i=from;i<to;i++)add(keysAt,i,key)
+  }
+  const noteAttrs=(keys,a,b)=>' data-note-from="'+a+'" data-note-to="'+b+
+   '" data-note-keys="'+attr(JSON.stringify(keys))+'"';
+  function fragment(a,b){
+   if(!notes.length)return esc(raw.slice(a,b));
+   let piece='';
+   for(let i=a;i<b;){
+    const start=i,keys=keysAt.get(i++);
+    while(i<b&&String(keysAt.get(i))===String(keys))i++;
+    const text=esc(raw.slice(start,i));
+    piece+=keys?'<span class="le-note"'+noteAttrs(keys,start,i)+'>'+text+'</span>':text
+   }
+   return piece
+  }
   const rangesAt=new Map(),anchors=new Map();
   for(const change of ranges){
    const a=Math.max(0,change.from),b=Math.min(raw.length,change.to);
@@ -917,7 +942,9 @@ globalThis.StudioLines=(()=>{
   }
   function anchor(at){
    const change=anchors.get(at);
-   return change?'<span aria-hidden="true" class="le-anchor '+sourceClass(change.source)+'"'+mark(change,at,at)+'></span>':''
+   const keys=pins.get(at);
+   const pin=keys?'<span aria-hidden="true" class="le-note le-pin"'+noteAttrs(keys,at,at)+'></span>':'';
+   return pin+(change?'<span aria-hidden="true" class="le-anchor '+sourceClass(change.source)+'"'+mark(change,at,at)+'></span>':'')
   }
   let result='',slot=0;
   for(let i=0;i<=raw.length;){
@@ -931,8 +958,10 @@ globalThis.StudioLines=(()=>{
     // characters were removed and the next item is another line break.
     if(gap.from!==gap.at)result+=anchor(gap.from)+'\n';
     const end=gap.from===gap.at?gap.after:gap.at;
-    const offsets=marker?mark(marker,gap.from,end):'';
-    result+='<span aria-hidden="true" class="le-indent'+style+'"'+offsets+'>'+gap.spacer+'</span>';
+    const keys=new Set(gap.from===gap.at?leaders:[]);
+    for(let j=gap.from;j<gap.after;j++)for(const key of keysAt.get(j)||[])keys.add(key);
+    const offsets=(marker?mark(marker,gap.from,end):'')+(keys.size?noteAttrs([...keys],gap.from,end):'');
+    result+='<span aria-hidden="true" class="le-indent'+style+(keys.size?' le-note':'')+'"'+offsets+'>'+gap.spacer+'</span>';
     for(let j=gap.at;j<gap.after;j++)result+=anchor(j);
     i=gap.after;continue
    }
@@ -940,8 +969,8 @@ globalThis.StudioLines=(()=>{
    if(i===raw.length)break;
    const change=rangesAt.get(i);
    const start=i++;
-   while(i<raw.length&&i!==slots[slot]?.from&&!anchors.has(i)&&rangesAt.get(i)===change)i++;
-   const text=esc(raw.slice(start,i));
+   while(i<raw.length&&i!==slots[slot]?.from&&!anchors.has(i)&&!pins.has(i)&&rangesAt.get(i)===change)i++;
+   const text=fragment(start,i);
    result+=change?'<span class="le-text '+sourceClass(change.source)+'"'+mark(change,start,i)+'>'+text+'</span>':text
   }
   return result
@@ -950,17 +979,17 @@ globalThis.StudioLines=(()=>{
   const kind=k===0?'title':prefix?'list':'body';
   const view=layout(text,kind);
   // HTML parsers remove one initial LF immediately after a textarea start tag.
-  const initial=editable&&ranges.length?' data-ranges="'+attr(JSON.stringify(ranges.map(({from,to,source,id})=>({from,to,source,id}))))+'"':'';
+  const initial=ranges.length?' data-ranges="'+attr(JSON.stringify(ranges.map(({from,to,source,id})=>({from,to,source,id}))))+'"':'';
   const control=editable?'<textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" class="le-input" aria-label="'+attr(label||'修改稿')+'"'+initial+'>\n'+esc(view.display)+'</textarea>':'';
   return '<span class="passage le-passage" data-kind="'+kind+'" data-raw="'+attr(text)+'">'+
-   control+'<span class="le-mirror"'+(editable?' aria-hidden="true"':'')+'>'+mirrored(view,ranges)+'</span></span>'
+   control+'<span class="le-mirror"'+(editable?' aria-hidden="true"':initial)+'>'+mirrored(view,ranges)+'</span></span>'
  }
  function session(p){
   if(!sessions.has(p)){
    const view=layout(p.dataset.raw,p.dataset.kind);
    delete p.dataset.raw;
-   const ranges=JSON.parse(p.querySelector('.le-input')?.dataset.ranges||'[]');
-   sessions.set(p,{view,ranges,undo:[],redo:[],before:null,composition:null,composing:false})
+   const ranges=JSON.parse(p.querySelector('[data-ranges]')?.dataset.ranges||'[]');
+   sessions.set(p,{view,ranges,notes:[],undo:[],redo:[],before:null,composition:null,composing:false})
   }
   return sessions.get(p)
  }
@@ -1028,8 +1057,42 @@ globalThis.StudioLines=(()=>{
   }
   if(!s.composing){
    s.ranges=ranges||[];
-   p.querySelector('.le-mirror').innerHTML=mirrored(s.view,ranges)
+   p.querySelector('.le-mirror').innerHTML=mirrored(s.view,ranges,s.notes)
   }
+ }
+ function annotate(p,notes){
+  const s=session(p);
+  if(s.composing||JSON.stringify(notes)===JSON.stringify(s.notes))return;
+  s.notes=notes;
+  p.toggleAttribute('data-has-notes',!!notes.length);
+  p.querySelector('.le-mirror').innerHTML=mirrored(s.view,s.ranges,notes)
+ }
+ function noteHit(event){
+  const p=event.target.closest?.('.le-passage');
+  if(!p||event.isComposing||event.shiftKey||event.metaKey||event.ctrlKey||event.altKey||sessions.get(p)?.composing)return null;
+  const field=p.querySelector('.le-input');
+  if(field?field.selectionStart!==field.selectionEnd:!document.getSelection()?.isCollapsed)return null;
+  const read=element=>({element,keys:JSON.parse(element.dataset.noteKeys)});
+  const direct=event.target.closest('.le-note');
+  if(direct)return read(direct);
+  if(!field)return null;
+  // The native textarea stays on top. Hit-test the painted line boxes
+  // beneath it, including the virtual indent of an annotated line break.
+  const {clientX:x,clientY:y}=event;
+  let measured=false;
+  const marks=p.querySelectorAll('.le-note');
+  for(const mark of marks)for(const rect of mark.getClientRects()){
+   if(!rect.height)continue;
+   measured=true;
+   const pad=rect.width?0:rect.height*.28;
+   if(x>=rect.left-pad&&x<rect.right+pad&&y>=rect.top&&y<=rect.bottom+3)return read(mark)
+  }
+  if(!measured){
+   const n=toRaw(session(p).view,field.selectionStart);
+   for(const m of marks)if(n>=+m.dataset.noteFrom&&(n<+m.dataset.noteTo||
+      n===+m.dataset.noteTo&&m.matches('.le-indent,.le-pin')))return read(m);
+  }
+  return null
  }
  function focus(p){p.querySelector('.le-input')?.focus({preventScroll:true})}
  function selection(t){
@@ -1187,7 +1250,7 @@ globalThis.StudioLines=(()=>{
    }
   })
  }
- return {html,mount,paint,value,focus,hit,
+ return {html,mount,paint,value,focus,hit,annotate,noteHit,
    toViewOffset:(p,n)=>toView(session(p).view,n),
    toRawOffset:(p,n)=>toRaw(session(p).view,n)}
 })();
@@ -1268,7 +1331,7 @@ globalThis.StudioSelection=(()=>{
  }
  // Never search unrelated paragraphs or silently snap to a nearby sentence.
  // A repeated passage needs matching surrounding text, even at its old offset.
- function resolve(ch,note){
+ function resolveExact(ch,note){
    if(!valid(ch,note)||typeof note.quote!=='string'||!note.quote)return null;
    const {k,endK,side,quote,contextBefore:before,contextAfter:after}=note;
    const first=line(ch,k,side),last=line(ch,endK,side);
@@ -1291,6 +1354,118 @@ globalThis.StudioSelection=(()=>{
    const {range,score}=hits[0];
    if(score===0&&!(range.start===note.start&&range.end===note.end&&before==null&&after==null))return null;
    return range;
+ }
+ // Resolve the same quote after reflow. Track UTF-16 positions instead
+ // of indexing by Unicode scalar, since a native selection uses UTF-16.
+ const flat=s=>s.replace(/[\r\n\u2028\u2029]/g,'');
+ function flattened(raw){
+   let text='';
+   const at=[];
+   for(let i=0;i<raw.length;i++)if(!/[\r\n\u2028\u2029]/.test(raw[i])){at.push(i);text+=raw[i]}
+   return {text,at}
+ }
+ function resolve(ch,note){
+   const exact=resolveExact(ch,note);
+   if(exact)return exact;
+   if(!valid(ch,note)||typeof note.quote!=='string')return null;
+   const {side,k,endK,contextBefore,contextAfter}=note;
+   if(typeof contextBefore!=='string'||typeof contextAfter!=='string')return null;
+   const quote=flat(note.quote);
+   if(!quote)return null;
+   const left=flat(contextBefore),right=flat(contextAfter);
+   const first=flattened(line(ch,k,side)),last=k===endK?first:flattened(line(ch,endK,side));
+   const full=ch.rows.slice(k,endK+1).map(r=>flat(r[side]??'')).join('');
+   const leftOK=n=>left?first.text.slice(0,n).endsWith(left):n===0;
+   const rightOK=n=>right?last.text.slice(n).startsWith(right):n===last.text.length;
+   const start=full.indexOf(quote),end=start+quote.length-full.length+last.text.length;
+   if(start>=0){
+     if(start!==full.lastIndexOf(quote)||start>first.text.length||end<0||
+        (!leftOK(start)&&!rightOK(end))||left.includes(quote)||right.includes(quote))return null;
+     const from=first.at[start]??line(ch,k,side).length,to=end?last.at[end-1]+1:0;
+     return {side,k,endK,start:from,end:to,quote:note.quote}
+   }
+   // For a rewritten selection, require the original text, recorded
+   // context and the exact replacement supplied by the chapter's proposal.
+   // Do not approximate user edits or score partial sentence matches.
+   if(side!=='b'||k!==endK)return null;
+   const original=line(ch,k,'a');
+   if(original.slice(note.start,note.end)!==note.quote||original.indexOf(note.quote)!==original.lastIndexOf(note.quote))return null;
+   const check=context(ch,{...note,side:'a'});
+   if(check.contextBefore!==contextBefore||check.contextAfter!==contextAfter)return null;
+   const inside=(ch.suggestions||[]).filter(p=>p.k===k&&p.base===original&&p.start>=note.start&&
+     p.start+p.before.length<=note.end&&original.startsWith(p.before,p.start)).sort((a,b)=>b.start-a.start);
+   if(!inside.length)return null;
+   let expected=note.quote,bound=note.end;
+   for(const proposal of inside){
+     if(proposal.start+proposal.before.length>bound)return null;
+     const pos=proposal.start-note.start;
+     expected=expected.slice(0,pos)+proposal.after+expected.slice(pos+proposal.before.length);
+     bound=proposal.start;
+   }
+   const matched=flat(expected);
+   if(!matched)return null;
+   const x=full.indexOf(matched),y=x+matched.length;
+   if(x<0||x!==full.lastIndexOf(matched)||!leftOK(x)||!rightOK(y))return null;
+   return {side,k,endK,start:first.at[x],end:first.at[y-1]+1,quote:note.quote}
+ }
+ // Build the visible comment spans from published cards only. The native
+ // field is never replaced. The mirror receives coordinates and opaque IDs,
+ // never the text of a comment or a user's name.
+ function annotate(ch,analyses,comments,selections){
+   const targets=new Map();
+   const mark=(side,k,from,to,key,leading=false)=>{
+     const p=passage(side,k);
+     if(!p||from<0||to<from||to>line(ch,k,side).length)return;
+     if(!targets.has(p))targets.set(p,[]);
+     targets.get(p).push({key,from,to,leading})
+   };
+   for(const item of selections){
+     const pos=item.pos;
+     if(!pos)continue;
+     for(let k=pos.k;k<=pos.endK;k++)mark(pos.side,k,k===pos.k?pos.start:0,
+       k===pos.endK?pos.end:line(ch,k,pos.side).length,item.key,k!==pos.k);
+   }
+   for(const {target,key,k} of comments){
+     if(!target||!ch.rows[k])continue;
+     const {manual,figure,id}=target;
+     if(figure){
+       if(StudioReview.figureStatus(ch,id)!=='rejected')mark('b',k,0,line(ch,k,'b').length,key);
+       continue;
+     }
+     if(!manual){
+       for(const [side,marks] of [['a',analyses[k]?.left],['b',analyses[k]?.right]]){
+         for(const r of marks||[])if(r.id===id)mark(side,k,r.from,r.to,key)
+       }
+       continue
+     }
+     if(!manual.ops||!analyses[k]?.right?.some(r=>!r.id&&r.source==='manual'))continue;
+     // After a later edit, reattach only fragments uniquely identifiable
+     // in this exact row. Undone edits retain their cards without a mark.
+     function project(side,raw,from,to){
+       const current=line(ch,k,side);
+       if(raw===current)return {start:from,end:to};
+       if(from===to){
+         const before=raw.slice(Math.max(0,from-12),from),after=raw.slice(to,to+12);
+         const sample=before+after,at=current.indexOf(sample);
+         if(!sample||at<0||at!==current.lastIndexOf(sample))return null;
+         return {start:at+before.length,end:at+before.length}
+       }
+       return resolveExact(ch,{k,endK:k,side,start:from,end:to,quote:raw.slice(from,to),
+         contextBefore:[...raw.slice(0,from)].slice(-24).join(''),contextAfter:[...raw.slice(to)].slice(0,24).join('')})
+     }
+     for(const op of manual.ops){
+       const b=project('b',manual.after,op.fromB,op.toB);
+       if(!b||!analyses[k].right.some(r=>!r.id&&r.source==='manual'&&
+           (b.start===b.end?r.from<=b.start&&b.start<=r.to:r.from<b.end&&r.to>b.start)))continue;
+       mark('b',k,b.start,b.end,key);
+       const a=project('a',manual.before,op.fromA,op.toA);
+       if(a)mark('a',k,a.start,a.end,key)
+     }
+   }
+   for(const p of document.querySelectorAll('.le-passage[data-has-notes]')){
+     if(!targets.has(p))StudioLines.annotate(p,[])
+   }
+   for(const [p,ranges] of targets)StudioLines.annotate(p,ranges)
  }
  function rawPoint(p,node,offset){
    const m=p.querySelector('.le-mirror');
@@ -1591,7 +1766,7 @@ globalThis.StudioSelection=(()=>{
        const entry=cards.get(key)||card(ch,note,jump);
        const pos=entry.sync();
        next.set(key,entry);
-       items.push({key,k:note.k,from:pos?.start??note.start,note,card:entry.card});
+       items.push({key,pos,k:note.k,from:pos?.start??note.start,note,card:entry.card});
      }
      cards=next;
      if(ch)onCards?.(items);
@@ -1673,7 +1848,7 @@ globalThis.StudioSelection=(()=>{
    function hasDraft(){return !disposed&&!editor.hidden&&(pending||!!field.value.trim())}
    return {update,hasDraft,dispose(){disposed=true;listeners.abort();clear();cards.clear();trigger.remove();editor.remove()}};
  }
- return Object.freeze({mount,context,resolve});
+ return Object.freeze({mount,context,resolve,annotate});
 })();
 
 ;
@@ -2023,6 +2198,7 @@ globalThis.StudioDetails = (() => {
     }
     const compare=(a,b)=>a.k-b.k||a.at-b.at||a.priority-b.priority||a.order-b.order;
     function display(){
+      if(chapter&&!building)StudioSelection.annotate(chapter,analyses,comments,selections);
       current=[...edits,...comments,...selections].filter(item=>tab==='all'||item.tab===tab).sort(compare);
       const visible=new Set(current.map(item=>item.card));
       for(const card of [...cards.children])if(!visible.has(card))card.remove();
@@ -2053,6 +2229,15 @@ globalThis.StudioDetails = (() => {
         items.filter(item=>item.manual).reverse().sort((a,b)=>Math.abs((a[side]??a.at)-at)-Math.abs((b[side]??b.at)-at))[0];
       if(item)reveal(item);
       return !!item;
+    }
+    function selectComment(keys){
+      const matches=[...selections,...comments].filter(item=>keys.includes(item.key));
+      if(!matches.length)return false;
+      // One click opens the first matching comment. Repeated clicks cycle
+      // through all discussions attached to this same run.
+      const item=matches[(matches.indexOf(active)+1)%matches.length];
+      setTab('comments');reveal(item);
+      return true;
     }
     function selectFigure(k,id){
       const item=edits.find(item=>item.k===k&&item.figure&&item.id===id);
@@ -2334,7 +2519,7 @@ globalThis.StudioDetails = (() => {
       refreshComments();onUpdate?.();building=false;
       setTab(tab);layout();revealNewSelection();
     }
-    return {update,setOpen,select,selectFigure,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
+    return {update,setOpen,select,selectFigure,selectComment,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
       setSelections,showSelection,hasDrafts:()=>[...journal.values()].some(drafts=>[...drafts.values()].some(s=>s.trim()))};
   }
   return {mount,proposalNote};
@@ -2838,11 +3023,12 @@ function refreshLine(k){
  const x=ch.rows[k],selector='[data-row="'+k+'"]';
  const row=r.querySelector(selector),old=l.querySelector(selector);
  analyses[k]=analyzeLine(ch,k);
- updateStats();detailPanel.update(ch,analyses,k);
- if(!row||!old)return;
+ updateStats();
+ if(!row||!old){detailPanel.update(ch,analyses,k);return}
  const passage=row.querySelector('.passage');
  StudioLines.paint(old.querySelector('.passage'),lineOptions(x,k,false,analyses[k]));
  StudioLines.paint(passage,lineOptions(x,k,true,analyses[k]));
+ detailPanel.update(ch,analyses,k);
  const pending=StudioReview.pending(ch).some(item=>item.k===k);
  for(const el of [old,row]){
   el.classList.toggle('changed',changed(x,k));
@@ -2897,13 +3083,14 @@ function readingAnchor(mark,x,y){
  return range
 }
 function revealEdit(event){
- if(!prefs.highlight||event.button>0||event.detail>1)return;
- const hit=StudioLines.hit(event);
+ if(event.button>0||event.detail>1||event.defaultPrevented)return;
+ const hit=StudioLines.noteHit(event)||(prefs.highlight&&StudioLines.hit(event));
  if(!hit)return;
  const pane=event.currentTarget,{k,id,from,element}=hit;
  const anchor=$('detailPanel').hidden?readingAnchor(element,event.clientX,event.clientY):null;
  const before=anchor?.getBoundingClientRect().top;
- if(pane===r)detailPanel.select(k,id,from);
+ if(hit.keys)detailPanel.selectComment(hit.keys);
+ else if(pane===r)detailPanel.select(k,id,from);
  else detailPanel.select(k,id,undefined,from);
  if(!anchor)return;
  const top=pane.getBoundingClientRect().top;

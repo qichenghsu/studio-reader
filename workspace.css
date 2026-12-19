@@ -464,6 +464,23 @@ body:not(.no-mark) .le-mirror:first-child :is(.le-text,.le-break,.le-anchor){poi
 .le-passage[data-kind="title"] .le-break::before{width:.6em;left:-.6em}
 .no-mark .pane .le-text,.no-mark .pane .le-break,.no-mark .pane .le-break::before,.no-mark .pane .le-anchor::before{background:transparent}
 
+/* Comment ink is independent of the optional blue and green change fills.
+   The editable mirror has transparent glyphs, so use an explicit ink colour. */
+.le-note{
+ --note-ink:#946124;
+ text-decoration:underline dashed var(--note-ink);
+ text-decoration-thickness:max(1.5px,.075em);text-underline-offset:.17em;
+ text-decoration-skip-ink:none
+}
+.le-mirror:first-child .le-note{cursor:pointer}
+.le-mirror:first-child .le-indent.le-note{pointer-events:auto}
+.le-indent.le-note{border-bottom:max(1.5px,.075em) dashed var(--note-ink);text-decoration:none}
+.le-pin,.le-indent.le-note:empty{position:relative}
+.le-pin:after,.le-indent.le-note:empty:after{
+ content:"";position:absolute;left:-.25em;bottom:-.08em;width:.55em;
+ border-bottom:2px dashed var(--note-ink);pointer-events:none
+}
+
 /* shadcn/ui review rail: one Tabs list and one scrollable collection of Cards. */
 #detailPanel{
  display:flex;flex:0 0 clamp(300px,23vw,376px);flex-direction:column;
