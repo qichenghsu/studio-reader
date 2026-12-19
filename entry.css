@@ -1,127 +1,218 @@
+/*!
+ * Adapted design tokens and button motion from Caho1/open-claude-ui.
+ * MIT License
+ * Copyright (c) 2026 Caho1
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
 :root {
   color-scheme: light;
-  --ink: #212d29;
-  --green: #27604f;
-  --line: #dfe5df;
-  font: 400 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --cds-surface-0: #f9f9f7;
+  --cds-surface-1: #fcfcfb;
+  --cds-surface-2: #fff;
+  --cds-border: hsla(0, 0%, 8%, .10);
+  --cds-border-strong: hsla(0, 0%, 8%, .20);
+  --cds-radius: 8px;
+  --radius-card: 12px;
+  --radius-field: 14px;
+  --cds-btn-spring: cubic-bezier(.165,.84,.44,1);
+  --ink: #0b0b0b;
+  --subtle: #52514e;
+  --brand: #c6613f;
+  --focus: #86b6ef;
+  --accent: #184f95;
+  --danger: #a42c28;
+  --reading: Newsreader, ui-serif, Georgia, "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+  font: 400 16px/1.5 Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--ink);
-  background: #f6f7f4;
+  background: var(--cds-surface-1);
+}
+@supports (transition-timing-function: linear(0,1)) {
+  :root {
+    --cds-btn-spring: linear(0,.2459,.6526,.9468,1.0764,1.0915,1.0585,1.0219,
+      .9993,.9914,.9921,.9957,.9988,1.0004,1);
+  }
 }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body, h1, p { margin: 0 }
 button, input { font: inherit; color: inherit }
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 0 12px;
   cursor: pointer;
-  background: none;
+  background: transparent;
   border: 0;
-  border-radius: 7px;
-  font-weight: 550;
+  border-radius: var(--cds-radius);
+  transition: transform 300ms var(--cds-btn-spring), background-color 120ms, box-shadow 120ms;
 }
+button:enabled:active { transform: scale(.975); transition: transform 60ms ease-out }
 button:disabled { opacity: .54; cursor: default }
-:focus-visible { outline: 3px solid #719784; outline-offset: 3px }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+svg {
+  width: 16px; height: 16px;
+  stroke: currentColor; fill: none;
+  stroke-width: 1.7; stroke-linecap: round;
+}
 #gate {
   display: grid;
   place-items: center;
   grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100dvh;
-  padding: clamp(18px, 5vw, 48px);
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .panel {
-  width: min(100%, 368px);
-  padding: clamp(22px, 6vw, 36px);
-  border: 1px solid var(--line);
-  border-radius: 15px;
-  background: #fff;
-  box-shadow: 0 8px 30px #17362408;
+  width: min(100%, 400px);
+  padding: clamp(20px, 7vw, 32px);
+  border-radius: 16px;
+  background: var(--cds-surface-2);
+  box-shadow: 0 0 0 1px var(--cds-border), 0 2px 4px #0b0b0b06, 0 8px 24px #0b0b0b05;
 }
 .mast {
   display: flex;
   align-items: center;
-  gap: 7px;
-  color: var(--green);
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: .12em;
+  gap: 6px;
+  color: var(--subtle);
+  font-size: 14px;
+  font-weight: 550;
 }
-.mast svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round }
+.mast svg { width: 20px; height: 20px; color: var(--brand); stroke-width: 2.2 }
 h1 {
-  margin: 13px 0 30px;
-  font: 650 26px/1.4 "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+  margin: 20px 0 28px;
+  font-family: var(--reading);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
 }
-label { display: block; font-size: 14px; font-weight: 550; margin-bottom: 8px }
+label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 8px }
 input {
   display: block;
   width: 100%;
   min-width: 0;
-  padding: 0 12px;
-  height: 52px;
+  padding: 0 14px;
+  height: 44px;
   font-size: 16px;
-  border-radius: 8px;
-  border: 1px solid #afbeb4;
-  background: #fff;
-  caret-color: var(--green);
+  border-radius: var(--radius-field);
+  border: 1px solid var(--cds-border-strong);
+  background: var(--cds-surface-2);
+  box-shadow: 0 1px 2px #0b0b0b08;
+  caret-color: var(--accent);
+  transition: border-color 120ms, box-shadow 120ms;
 }
-input:focus { outline: 3px solid #e4eee8; border-color: var(--green) }
-input[aria-invalid="true"] { border-color: #ac5037 }
-.panel [role="status"], noscript { color: #933d29; font-size: 13px; line-height: 1.55 }
-.panel [role="status"] { margin: 6px 0 9px; min-height: 21px }
-.primary { width: 100%; background: var(--green); color: #fff; min-height: 46px }
-.primary:enabled:hover { background: #1b4a3e }
+input::placeholder { color: #777571; font-size: 14px; opacity: 1 }
+input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 2px var(--focus) }
+input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 2px #f9dedb }
+input + label { margin-top: 16px }
+#pin, #newPassword, #password {
+  padding-left: calc(14px + .55em);
+  height: 48px;
+  text-align: center;
+  letter-spacing: .55em;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.panel [role="status"], noscript {
+  color: var(--danger); font-size: 13px; line-height: 1.55;
+  margin: 8px 0 12px; overflow-wrap: anywhere;
+}
+.panel [role="status"]:empty { margin: 0 0 20px }
+.panel > [role="status"], #membersStatus { color: var(--subtle); margin-bottom: 0 }
+.panel > h1 { margin-bottom: 12px }
+#membersStatus:not(:empty) { margin-bottom: 16px }
+.primary, .outlined, .secondary { width: 100% }
+.primary { background: var(--ink); color: #fff; box-shadow: 0 1px 2px #0b0b0b12 }
+.outlined { box-shadow: inset 0 0 0 1px var(--cds-border-strong) }
+.secondary { margin: 8px 0 -8px; color: var(--subtle) }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  padding: 0; margin: -1px; border: 0;
+}
+
+#identityHeading:focus { outline: 0 }
+#memberList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.identity, #chosen, #signedIn { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.identity {
+  flex-direction: column;
+  padding: 16px 8px;
+  background: var(--cds-surface-0);
+  border-radius: var(--radius-card);
+}
+.name { min-width: 0; max-width: 100%; overflow-wrap: anywhere }
+.avatar {
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: 50%; font-family: var(--reading);
+  font-size: 20px; font-weight: 600; line-height: 1.2;
+  color: #87391e; background: #f7e6df;
+}
+.tone-1 { color: var(--accent); background: #e4edf8 }
+.tone-2 { color: #3e5841; background: #e4ede5 }
+.tone-3 { color: #554778; background: #ece9f7 }
+#chosen { gap: 12px }
+#createdHint { margin: -12px 0 20px; color: var(--subtle); font-size: 14px }
+
 #reader {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
-  background: white;
+  background: var(--cds-surface-1);
 }
 .bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--line);
-  background: #f6f7f4;
+  gap: 8px;
+  padding: calc(6px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--cds-border);
+  background: var(--cds-surface-0);
 }
-.bar button { min-height: 44px; font-size: 14px; padding: 0 9px; color: var(--green) }
-.bar button:hover { background: #e2ece5 }
-#workspace, #workspace iframe { width: 100%; height: 100%; min-height: 0; display: block; border: 0 }
-@media (max-width: 420px) {
-  #gate { grid-template-columns: minmax(0, 1fr) }
-  .panel { padding: 26px 22px }
-}
-
-#pin { padding-left: calc(12px + .6em); font-size: 22px; text-align: center; letter-spacing: .6em }
-input + label { margin-top: 18px }
-#createdHint { margin: -14px 0 20px; color: #51655b; font-size: 14px }
-.visually-hidden {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  padding: 0; margin: -1px; border: 0;
-}
-.outlined, .secondary { width: 100%; min-height: 44px; color: var(--green) }
-.outlined { border: 1px solid #c9d7ce }
-.secondary { margin: 7px 0 -10px; font-size: 14px }
-.outlined:enabled:hover, .secondary:enabled:hover, .identity:enabled:hover { background: #edf5ef }
-#identityHeading:focus { outline: 0 }
-#memberList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
-#membersStatus:empty { min-height: 0; margin: 18px 0 0 }
-.identity, #chosen, #signedIn { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere }
-.identity { padding: 17px 7px; flex-direction: column; background: #f7f9f6; border: 1px solid var(--line) }
-.avatar {
-  flex: none; width: 44px; height: 44px; display: grid; place-items: center;
-  border-radius: 50%; font: 550 20px/1.2 "Songti SC", "STSong", serif;
-  color: #215442; background: #dcece3;
-}
-.tone-1 { color: #674e29; background: #f6ebd6 }
-.tone-2 { color: #364d78; background: #e2ebf9 }
-.tone-3 { color: #76435b; background: #f6e5ec }
-.bar { gap: 8px }
-#signedIn { margin-left: auto; font-size: 14px; font-weight: 550; min-width: 0 }
-#signedIn .avatar { width: 28px; height: 28px; font-size: 15px }
+#signedIn { margin-left: auto; font-size: 14px; font-weight: 500 }
+#signedIn .avatar { width: 26px; height: 26px; font-size: 14px }
 #signedIn .name { text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
-.bar button { white-space: nowrap; flex: none }
-@media(max-width: 500px) {
+.bar button { flex: none; min-height: 32px; white-space: nowrap; font-size: 13px; padding: 0 8px; color: var(--subtle) }
+#workspace, #workspace iframe { width: 100%; height: 100%; min-height: 0; display: block; border: 0 }
+@media (hover: hover) {
+  .primary:enabled:hover { background: #30302e }
+  .identity:enabled:hover { background: #f1f1ee; box-shadow: inset 0 0 0 1px var(--cds-border) }
+  .outlined:enabled:hover, .secondary:enabled:hover, .bar button:enabled:hover { background: #0b0b0b0d }
+}
+@media (max-width: 550px) {
   .bar .mast { display: none }
   #signedIn { margin: 0 auto 0 0 }
+  h1 { margin-bottom: 24px; font-size: 24px }
+}
+@media (pointer: coarse), (max-width: 550px) {
+  button, .bar button { min-height: 44px }
+  .bar { padding-block: env(safe-area-inset-top) 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  button, button:enabled:active, input { transition: none; transform: none }
+}
+@media (forced-colors: active) {
+  button, input:focus { outline: 1px solid ButtonText; outline-offset: -1px }
+  button:focus-visible, input:focus { outline: 2px solid Highlight; outline-offset: 2px }
 }

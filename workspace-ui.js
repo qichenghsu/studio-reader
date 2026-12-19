@@ -438,6 +438,282 @@ globalThis.StudioReview = (() => {
 })();
 
 ;
+// Manual edits are views over the existing operation history. Neither the
+// summary nor its optional on-device refinement is written to the manuscript.
+globalThis.StudioManual=(()=>{
+  'use strict';
+  const local={id:'local',name:'本机'};
+  const alpha=s=>s.replace(/[\p{P}\s]/gu,'');
+  const compact=s=>s.replace(/\s+/gu,'');
+  const marks=s=>s.replace(/[^\p{P}]/gu,'');
+  const count=s=>[...s].length;
+  const number=n=>n<11?'零一两三四五六七八九十'[n]:String(n);
+  const short=(s,n=10)=>count(s)<=n?s:[...s].slice(0,n).join('')+'…';
+  const quoted=(s,n=10)=>'「'+short(s,n)+'」';
+  const symbol={'，':'逗号','。':'句号','；':'分号','、':'顿号','：':'冒号','？':'问号','！':'叹号',
+    ',':'英文逗号','.':'英文句点',';':'英文分号',':':'英文冒号','?':'英文问号','!':'英文叹号'};
+  const changes=(a,b)=>globalThis.StudioReview.changes(a,b);
+  const cardId=(c,k)=>'manual-'+c.id+'-'+k;
+  const lineCount=s=>s.split('\n').length;
+  const diffCache=new WeakMap();
+  // Keep a common suffix such as the "a" in Beta → Gamma inside both
+  // quotations. Segment Thai on word boundaries when supported as well.
+  const words=globalThis.Intl?.Segmenter?new Intl.Segmenter('th',{granularity:'word'}):null;
+  function phrase(text,start,end){
+    if(words && /[\p{Script=Latin}\p{Script=Thai}]/u.test(text.slice(start,end))){
+      const segments=words.segment(text);
+      const first=segments.containing(start),last=segments.containing(end-1);
+      if(first?.isWordLike)start=first.index;
+      if(last?.isWordLike)end=last.index+last.segment.length;
+    }
+    return text.slice(start,end).replace(/\s+/gu,' ').trim();
+  }
+  function facts(before,after,ops){
+    const result=[];
+    const add=(kind,text)=>result.push({kind,text});
+    const a=alpha(before),b=alpha(after);
+    const cut=ops.map(d=>before.slice(d.fromA,d.toA)).join('');
+    const put=ops.map(d=>after.slice(d.fromB,d.toB)).join('');
+    const removed=alpha(cut),inserted=alpha(put);
+    const oldN=lineCount(before),newN=lineCount(after);
+    const x=marks(cut),y=marks(put);
+    const differentWords=a!==b, differentMarks=marks(before)!==marks(after) || (a===b && compact(before)!==compact(after));
+    const differentLines=oldN!==newN || cut.includes('\n') || put.includes('\n');
+    const phrases=after.split('\n').map(s=>s.trim()).filter(Boolean);
+    const opening=phrases.length>=3 && [...alpha(phrases[0])].slice(0,2).join('');
+    const parallel=opening && count(opening)===2 && phrases.every(s=>alpha(s).startsWith(opening));
+    if(differentLines){
+      const subject=!differentWords&&a&&count(a)<=12?'把'+quoted(a,12):'把这段文字';
+      if(newN>oldN && !before && after.trim())add('multi_line_insertion','新增了'+number(newN)+'行内容');
+      else if(newN>oldN && phrases.length===newN && parallel)
+        add('parallel_lines','把以'+quoted(opening)+'开头的'+number(newN)+'句分行排列');
+      else if(newN>oldN && phrases.length<newN)
+        add('add_breaks','增加了'+number(newN-oldN)+'处换行');
+      else if(newN>oldN)add('split_lines',subject+'分成'+number(newN)+'行');
+      else if(newN<oldN && !after)add('delete_lines','删去了原来的'+number(oldN)+'行');
+      else if(newN<oldN)add('join_lines','把原来的'+number(oldN)+'行合并成'+number(newN)+'行');
+      else add('move_breaks','重新安排了换行位置');
+    }
+    if(differentWords && !(!before && newN>1) && !(!after && oldN>1)){
+      const first=ops[0],last=ops.at(-1);
+      const oldPart=phrase(before,first.fromA,last.toA);
+      const newPart=phrase(after,first.fromB,last.toB);
+      if(!removed && inserted){
+        const n=ops.filter(d=>alpha(after.slice(d.fromB,d.toB))).length;
+        const sample=n>1?ops.map(d=>alpha(after.slice(d.fromB,d.toB))).find(Boolean):inserted;
+        add('insert_words',n>1?'在'+number(n)+'处补入了'+quoted(sample)+'等文字':'补入了'+quoted(sample));
+      }else if(removed&&!inserted){
+        const n=ops.filter(d=>alpha(before.slice(d.fromA,d.toA))).length;
+        const sample=n>1?ops.map(d=>alpha(before.slice(d.fromA,d.toA))).find(Boolean):removed;
+        add('remove_words',n>1?'删去了'+quoted(sample)+'等'+number(n)+'处文字':'删去了'+quoted(sample));
+      }else if(oldPart && newPart && count(oldPart)+count(newPart)<=24){
+        add('replace_phrase','把'+quoted(oldPart,24)+'改为'+quoted(newPart,24));
+      }else{
+        const sample=ops.map(d=>alpha(after.slice(d.fromB,d.toB))).find(Boolean);
+        if(sample)add('rewrite','改写了包含'+quoted(sample)+'的语句');
+      }
+    }
+    if(differentMarks && !differentWords){
+      const label=s=>{
+        const chars=[...s],first=chars[0];
+        return chars.every(v=>v===first)&&symbol[first]?
+          (chars.length>1?number(chars.length)+'个':'')+symbol[first]:quoted(s,5);
+      };
+      if(x&&y&&x!==y)add('replace_punctuation','把'+label(x)+'改为'+label(y));
+      else if(x&&!y)add('remove_punctuation','去掉了'+label(x));
+      else if(!x&&y)add('insert_punctuation','补上了'+label(y));
+      else add('move_punctuation','调整了标点位置');
+    }
+    if(!result.length){
+      const spaces=s=>s.match(/[^\S\n]+/gu)?.join('')||'';
+      const amount=count(spaces(after))-count(spaces(before));
+      add('spacing',amount? (amount>0?'增加了':'去掉了')+number(Math.abs(amount))+'个空白字符':'调整了空格位置');
+    }
+    return result;
+  }
+  const format=list=>list.slice(0,2).map(f=>f.text).join('，并')+'。';
+
+  function anchor(from,at,to){
+    if(from===to)return at;
+    let offset=0;
+    for(const op of changes(from,to)){
+      if(at<op.fromA)break;
+      if(at<op.toA)return op.fromB;
+      offset=op.toB-op.toA;
+    }
+    return Math.min(to.length,Math.max(0,at+offset));
+  }
+  function describe(ch,group){
+    const {k,before,after,actor,at,seq}=group,row=ch.rows[k];
+    if(before===after)return;
+    const ops=changes(before,after);
+    const parts=facts(before,after,ops);
+    const result={k,id:cardId(ch,k),seq,editSeq:seq,actor,at,before,after,ops,
+      fromA:anchor(before,ops[0].fromA,row.a),fromB:anchor(after,ops[0].fromB,row.b),
+      toB:anchor(after,ops.at(-1).toB,row.b),summary:format(parts),source:'diff'};
+    diffCache.set(result,parts);
+    return result;
+  }
+
+  // Replay only older rows that do not have a server-authored "before".
+  // Otherwise read the exact prior preview kept by the new operation format.
+  function replay(ch,events){
+    if(!events.some(e=>e.kind==='edit' && typeof e.before!=='string'))return null;
+    const bases=new Map((ch.suggestions||[]).map(p=>[p.k,p.base]));
+    const from={...ch,rows:ch.rows.map((r,k)=>({...r,b:bases.get(k)??r.a}))};
+    globalThis.StudioReview.init(from);
+    return from;
+  }
+  function fallback(ch,analyses,k){
+    const row=ch.rows[k];
+    if(row.a===row.b)return;
+    const details=analyses?.[k]?.details??globalThis.StudioSentences?.forRow(ch,k)?.details;
+    const ops=details?details.flatMap(d=>d.ops).filter(op=>!op.id && op.source!=='assistant'):
+      globalThis.StudioReview.diff(ch,k).filter(op=>!op.id && op.source!=='assistant');
+    if(!ops.length)return;
+    // Remove just the user's edits to recover the displayed pre-edit text
+    // without attributing adjacent suggestions to the local editor.
+    let before=row.b;
+    for(const op of [...ops].reverse()){
+      const original=op.before??row.a.slice(op.fromA,op.toA);
+      before=before.slice(0,op.fromB)+original+before.slice(op.toB);
+    }
+    return describe(ch,{k,before,after:row.b,actor:{...local}});
+  }
+  function records(ch,events=ch.edits||[],analyses){
+    const replayed=replay(ch,events),seen=new Set(),groups=[],byRow=new Map();
+    const linked=new Set([...events.filter(e=>e.kind==='comment'),...(ch.posts||[])].map(e=>e.editSeq).filter(Boolean));
+    let last;
+    for(const e of events){
+      const {k,kind}=e;
+      if(kind!=='edit'){
+        if(kind==='review'&&replayed)globalThis.StudioReview.decide(replayed,e.id,e.accept,e.round);
+        last=null;continue;
+      }
+      if(!ch.rows[k] || typeof e.text!=='string' || e.composing || e.isComposing)continue;
+      const actor=e.actor?.id?e.actor:local;
+      const before=e.before??replayed?.rows[k].b??ch.rows[k].a;
+      if(replayed)globalThis.StudioReview.edit(replayed,k,e.text);
+      if(/^codex$/i.test(actor.name||'')){seen.add(k);continue}
+      if(before===e.text)continue;
+      seen.add(k);
+      const delta=Date.parse(e.at)-Date.parse(last?.at);
+      const sameBatch=e.editBatch?last?.batch===e.editBatch:!last?.batch && delta>=0 && delta<1200;
+      if(last && last.k===k && last.actor.id===actor.id && last.after===before &&
+          sameBatch && !linked.has(last.seq)){
+        Object.assign(last,{seq:e.seq,after:e.text,at:e.at});
+      }else{
+        last={k,before,after:e.text,actor,at:e.at,seq:e.seq,batch:e.editBatch};
+        groups.push(last);
+      }
+    }
+    for(const group of groups){
+      const {k,before,after}=group;
+      if(before===after)continue;
+      if(!byRow.has(k))byRow.set(k,[]);
+      const row=byRow.get(k);
+      // A complete undo collapses only the canceled part of this row's
+      // history. Keep any commented record available for its conversation.
+      const prior=row.findLastIndex(g=>g.before===after);
+      if(prior>=0 || after===ch.rows[k].a){
+        for(const old of row.splice(Math.max(prior,0)))old.canceled=true;
+        group.canceled=true;
+      }else row.push(group);
+    }
+    const result=[];
+    for(const group of groups){
+      if(group.canceled && !linked.has(group.seq))continue;
+      const card=describe(ch,group);
+      if(card)result.push(card);
+    }
+    ch.rows.forEach((_,k)=>{
+      if(!seen.has(k)){
+        const old=fallback(ch,analyses,k);
+        if(old)result.push(old);
+      }
+    });
+    return result;
+  }
+  // Classify anonymous editing measurements only. No manuscript characters,
+  // names, URLs or model text ever reach the prompt or the returned UI.
+  const labels=['split_lines','parallel_lines','join_lines','move_breaks','add_breaks',
+    'multi_line_insertion','delete_lines','insert_words','remove_words','replace_phrase',
+    'rewrite','replace_punctuation','insert_punctuation','remove_punctuation','move_punctuation','spacing'];
+  const shapeCache=new Map();
+  let running=0;
+  function shape(record,parts){
+    const {before,after,ops}=record;
+    const removed=ops.map(d=>before.slice(d.fromA,d.toA)).join('');
+    const inserted=ops.map(d=>after.slice(d.fromB,d.toB)).join('');
+    return {
+      linesBefore:lineCount(before),linesAfter:lineCount(after),
+      nonEmptyLinesAfter:after.split('\n').filter(s=>s.trim()).length,
+      repeatedOpening:parts.some(p=>p.kind==='parallel_lines'),
+      lineBreaksDeleted:lineCount(removed)-1,lineBreaksAdded:lineCount(inserted)-1,
+      charactersDeleted:count(alpha(removed)),charactersAdded:count(alpha(inserted)),
+      punctuationDeleted:count(marks(removed)),punctuationAdded:count(marks(inserted)),
+      wordingPreserved:alpha(before)===alpha(after),
+      punctuationPreserved:marks(before)===marks(after),changedSpans:ops.length
+    };
+  }
+  async function classify(key,api){
+    if(shapeCache.has(key))return shapeCache.get(key);
+    if(running>=2)return null;
+    running++;
+    const job=(async()=>{
+      const controller=new AbortController(),{signal}=controller;
+      let timer,session;
+      const timeout=new Promise(resolve=>{
+        timer=setTimeout(()=>{controller.abort();resolve(null)},3400);
+      });
+      async function predict(){
+        const io=[{type:'text',languages:['en']}];
+        const options={expectedInputs:io,expectedOutputs:io};
+        if(await api.availability(options)!=='available'||signal.aborted)return null;
+        session=await api.create({...options,signal});
+        if(signal.aborted){session?.destroy?.();return null}
+        const responseConstraint={type:'object',properties:{focus:{type:'string',enum:labels}},
+          required:['focus'],additionalProperties:false};
+        const result=await session.prompt(
+          'Choose the primary action for a concise editorial summary from these anonymous measurements. '+
+          'For a new line per parallel phrase use parallel_lines. For line breaks elsewhere use split_lines, '+
+          'join_lines or move_breaks. If only punctuation changed, classify its insertion, replacement or removal. '+
+          'Prefer a concrete phrase change over general rewriting when few words changed. '+
+          'Respond with one JSON object with the focus field. Measurements: '+key,
+          {signal,responseConstraint});
+        return JSON.parse(result)?.focus;
+      }
+      try{return await Promise.race([predict(),timeout])}
+      catch{return null}
+      finally{
+        clearTimeout(timer);
+        try{session?.destroy?.()}catch{}
+        running--;
+      }
+    })();
+    if(shapeCache.size>=96)shapeCache.delete(shapeCache.keys().next().value);
+    shapeCache.set(key,job);
+    const focus=await job;
+    if(!focus)shapeCache.delete(key);
+    return focus;
+  }
+  async function summarize(record){
+    const fallback={source:'diff',summary:record.summary};
+    const parts=diffCache.get(record);
+    if(!parts?.length)return fallback;
+    try{
+      const api=globalThis.LanguageModel;
+      if(!api?.availability||!api?.create)return fallback;
+      const focus=await classify(JSON.stringify(shape(record,parts)),api);
+      const chosen=parts.find(f=>f.kind===focus);
+      if(!chosen)return fallback;
+      return {source:'ai',summary:format([chosen,...parts.filter(f=>f!==chosen)])};
+    }catch{return fallback}
+  }
+  return Object.freeze({records,summarize});
+})();
+
+;
 // The two reading columns colour whole sentences or a complete editorial
 // selection. Offsets are UTF-16 [from,to).
 globalThis.StudioSentences = (() => {
@@ -911,7 +1187,9 @@ globalThis.StudioLines=(()=>{
    }
   })
  }
- return {html,mount,paint,value,focus,hit,toViewOffset:(p,n)=>toView(session(p).view,n)}
+ return {html,mount,paint,value,focus,hit,
+   toViewOffset:(p,n)=>toView(session(p).view,n),
+   toRawOffset:(p,n)=>toRaw(session(p).view,n)}
 })();
 
 ;
@@ -953,6 +1231,452 @@ globalThis.StudioFigures=(()=>{
 })();
 
 ;
+// Annotation coordinates are offsets into row text. The editor owns the only
+// conversion to and from display spacing, numbering and mirrored highlights.
+globalThis.StudioSelection=(()=>{
+ 'use strict';
+ const pane=side=>document.getElementById(side==='a'?'left':'right');
+ const passage=(side,k)=>pane(side)?.querySelector('.row[data-row="'+k+'"] .le-passage');
+ const rowOf=p=>Number(p.closest('.row').dataset.row);
+ const sideOf=p=>p.closest('#left')?'a':p.closest('#right')?'b':null;
+ const line=(ch,i,side)=>ch.rows[i][side]??'';
+ const element=(tag,cls,text)=>{
+   const node=document.createElement(tag);
+   node.className=cls;
+   if(text!==undefined)node.textContent=text;
+   return node;
+ };
+ function context(ch,{side,k,start,endK,end}){
+   return {
+     contextBefore:[...line(ch,k,side).slice(0,start)].slice(-24).join(''),
+     contextAfter:[...line(ch,endK,side).slice(end)].slice(0,24).join('')
+   };
+ }
+ function valid(ch,{side,k,start,endK,end}){
+   return ch&&['a','b'].includes(side)&&[k,start,endK,end].every(n=>Number.isSafeInteger(n)&&n>=0)
+    && k<=endK&&endK<ch.rows.length&&(k!==endK||start<end);
+ }
+ function excerpt(ch,range){
+   if(!valid(ch,range))return null;
+   const {side,k,start,endK,end}=range,lines=[];
+   if(start>line(ch,k,side).length||end>line(ch,endK,side).length)return null;
+   for(let i=k;i<=endK;i++){
+     const text=line(ch,i,side);
+     lines.push(text.slice(i===k?start:0,i===endK?end:text.length));
+   }
+   return lines.join('\n');
+ }
+ // Never search unrelated paragraphs or silently snap to a nearby sentence.
+ // A repeated passage needs matching surrounding text, even at its old offset.
+ function resolve(ch,note){
+   if(!valid(ch,note)||typeof note.quote!=='string'||!note.quote)return null;
+   const {k,endK,side,quote,contextBefore:before,contextAfter:after}=note;
+   const first=line(ch,k,side),last=line(ch,endK,side);
+   const span=ch.rows.slice(k,endK+1).map(row=>row[side]??'').join('\n');
+   const lastAt=span.length-last.length;
+   const hits=[];
+   for(let start=span.indexOf(quote);start>=0&&start<=first.length;start=span.indexOf(quote,start+1)){
+     const end=start+quote.length-lastAt;
+     if(end<0||end>last.length)continue;
+     const left=typeof before==='string'&&(before?first.slice(0,start).endsWith(before):start===0);
+     const right=typeof after==='string'&&(after?last.slice(end).startsWith(after):end===last.length);
+     hits.push({range:{side,k,start,endK,end,quote},score:Number(left)+Number(right)});
+   }
+   const exact=hits.filter(h=>h.score===2);
+   if(exact.length===1)return exact[0].range;
+   if(hits.length!==1)return null;
+   // A repeated phrase can be the only survivor after its neighbour was
+   // removed. A single matching boundary no longer identifies that phrase.
+   if(before?.includes(quote)||after?.includes(quote))return null;
+   const {range,score}=hits[0];
+   if(score===0&&!(range.start===note.start&&range.end===note.end&&before==null&&after==null))return null;
+   return range;
+ }
+ function rawPoint(p,node,offset){
+   const m=p.querySelector('.le-mirror');
+   if(!m.contains(node))return null;
+   const r=document.createRange();
+   r.selectNodeContents(m);r.setEnd(node,offset);
+   return {side:sideOf(p),k:rowOf(p),offset:StudioLines.toRawOffset(p,r.toString().length)};
+ }
+ function domPoint(node,offset,range,first){
+   const el=node.nodeType===3?node.parentElement:node;
+   const p=el.closest?.('.le-passage');
+   if(!p){
+     // Triple-clicks and gestures that end in a gutter sometimes leave a
+     // boundary on a paragraph or the pane instead of on a text node.
+     const root=el.closest?.('#left,#right');
+     if(!root||el.closest('.figure-slot,button'))return null;
+     const passages=[...root.querySelectorAll('.row .le-passage')];
+     if(!first)passages.reverse();
+     const edge=passages.find(n=>range.intersectsNode(n.querySelector('.le-mirror')));
+     return edge?{side:sideOf(edge),k:rowOf(edge),offset:first?0:StudioLines.value(edge).length}:null;
+   }
+   if(!sideOf(p))return null;
+   if(node===p)return {side:sideOf(p),k:rowOf(p),offset:offset?StudioLines.value(p).length:0};
+   return rawPoint(p,node,offset);
+ }
+ function selectionFrom(ch,a,b){
+   if(!a||!b||a.side!==b.side)return null;
+   if(a.k>b.k||(a.k===b.k&&a.offset>b.offset))[a,b]=[b,a];
+   const range={side:a.side,k:a.k,start:a.offset,endK:b.k,end:b.offset};
+   const quote=excerpt(ch,range);
+   if(!quote||/[\uD800-\uDFFF]/u.test(quote))return null;
+   // A filtered view must never add hidden text to the captured quotation.
+   for(let i=a.k;i<=b.k;i++)if(!passage(a.side,i))return null;
+   return {...range,quote};
+ }
+ function fromDocument(ch){
+   const t=document.activeElement;
+   if(t?.matches('#right .le-input')&&t.selectionStart!==t.selectionEnd){
+     const p=t.closest('.le-passage');
+     const at=n=>({k:rowOf(p),side:'b',offset:StudioLines.toRawOffset(p,n)});
+     return selectionFrom(ch,at(t.selectionStart),at(t.selectionEnd));
+   }
+   const selected=document.getSelection();
+   if(!selected?.rangeCount||selected.isCollapsed)return null;
+   const r=selected.getRangeAt(0);
+   return selectionFrom(ch,domPoint(r.startContainer,r.startOffset,r,true),domPoint(r.endContainer,r.endOffset,r,false));
+ }
+ function mirrorRange(p,a,b){
+   const m=p.querySelector('.le-mirror'),walker=document.createTreeWalker(m,NodeFilter.SHOW_TEXT);
+   const range=document.createRange();
+   function point(n){
+     let node=walker.currentNode,rest=n;
+     if(node===m)node=walker.nextNode();
+     while(node){
+       if(rest<=node.length)return [node,rest];
+       rest-=node.length;node=walker.nextNode();
+     }
+     return [m,m.childNodes.length];
+   }
+   range.setStart(...point(StudioLines.toViewOffset(p,a)));
+   walker.currentNode=m;
+   range.setEnd(...point(StudioLines.toViewOffset(p,b)));
+   return range;
+ }
+ function boxes(p,a,b){
+   const range=mirrorRange(p,a,b);
+   const rects=Array.from(range.getClientRects?.()||[]).filter(r=>r.height>0);
+   if(rects.length)return rects;
+   return [range.getBoundingClientRect?.()||p.getBoundingClientRect()];
+ }
+ function extent(p,pos){
+   const i=rowOf(p);
+   return boxes(p,i===pos.k?pos.start:0,i===pos.endK?pos.end:StudioLines.value(p).length);
+ }
+ // Paint empty, pointer-transparent boxes outside both text representations.
+ // A jump never selects a textarea, edits its contents or changes a copy.
+ function paint(pos){
+   const marks=[];
+   for(let i=pos.k;i<=pos.endK;i++){
+     const p=passage(pos.side,i);
+     if(!p)continue;
+     const base=p.getBoundingClientRect(),seen=new Set();
+     for(const r of extent(p,pos)){
+       const key=[r.top,r.left,r.width,r.height].join(',');
+       if(seen.has(key))continue;
+       seen.add(key);
+       const mark=element('i','sc-mark');
+       mark.setAttribute('aria-hidden','true');
+       Object.assign(mark.style,{top:(r.top-base.top)+'px',left:(r.left-base.left)+'px',
+           width:Math.max(3,r.width||0)+'px',height:(r.height||base.height)+'px'});
+       p.append(mark);marks.push(mark);
+     }
+   }
+   return marks;
+ }
+ // An editable paragraph has its own native textarea. When dragging beyond
+ // that control, hit-test its mirror to continue the selection in other rows.
+ function underPointer(p,x,y){
+   p.classList.add('sc-measure');
+   try{
+     const m=p.querySelector('.le-mirror'),r=m.getBoundingClientRect();
+     x=Math.max(r.left+1,Math.min(x,r.right-1));
+     y=Math.max(r.top+1,Math.min(y,r.bottom-1));
+     const point=document.caretPositionFromPoint?.(x,y);
+     if(point)return rawPoint(p,point.offsetNode,point.offset);
+     const range=document.caretRangeFromPoint?.(x,y);
+     if(range)return rawPoint(p,range.startContainer,range.startOffset);
+   }finally{p.classList.remove('sc-measure')}
+   return null;
+ }
+ const location=pos=>{
+   const name=i=>i?'第 '+i+' 段':'章标题';
+   return (pos.side==='a'?'原稿':'修改稿')+' · '+name(pos.k)+(pos.endK===pos.k?'':' 至 '+name(pos.endK));
+ };
+ function quoted(pos){
+   if(pos.quote.trim())return pos.quote;
+   return /[\n\r\u2028\u2029]/.test(pos.quote)?'选中的换行':'选中的空格';
+ }
+ const time=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',
+   timeZone:'Asia/Shanghai',hourCycle:'h23'});
+ function card(ch,note,jump){
+   const item=element('article','md-change sc-card'),meta=element('div','sc-meta');
+   item.setAttribute('role','button');
+   const author=element('bdi','sc-author',note.actor?.name||'未署名');
+   const date=new Date(note.at),stamp=element('time','sc-time','时间未记录');
+   if(Number.isFinite(date.getTime())){
+     stamp.dateTime=date.toISOString();
+     stamp.textContent=time.format(date);
+     stamp.title=date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+' 北京时间';
+   }
+   meta.append(author,stamp);
+   const source=element('span','sc-source',location(note));
+   const quote=element('span','sc-quote',quoted(note));quote.dir='auto';
+   const comment=element('p','sc-text',note.text);comment.dir='auto';
+   const warn=element('p','sc-stale','原句已变动或位置不明确，保留原引用。');
+   function sync(){
+     const pos=resolve(ch,note);
+     warn.hidden=!!pos;
+     item.tabIndex=pos?0:-1;
+     if(pos)item.removeAttribute('aria-disabled');
+     else item.setAttribute('aria-disabled','true');
+     return pos;
+   }
+   function activate(e){
+     if(e.defaultPrevented||e.isComposing||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
+        e.target.closest?.('a,button,input,textarea,select,summary,[contenteditable]'))return;
+     const selection=document.getSelection();
+     if(selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0).intersectsNode(item))return;
+     const pos=sync();
+     if(pos)jump(pos,item);
+   }
+   item.onclick=activate;
+   item.onkeydown=e=>{
+     if(e.target!==item||e.repeat||!['Enter',' '].includes(e.key))return;
+     activate(e);
+     e.preventDefault();
+   };
+   item.append(meta,source,quote,comment,warn);
+   return {card:item,sync};
+ }
+ function mount({chapter,events,submit,onCards,showPanel,showSide}){
+   const trigger=element('button','sc-trigger');
+   trigger.type='button';trigger.hidden=true;
+   trigger.title='添加评论';
+   trigger.innerHTML='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4.5 3v-3A2 2 0 0 1 3 13Z"/><path d="M7 7h6m-6 4h4"/></svg>评论';
+   const editor=element('div','sc-editor');
+   editor.hidden=true;editor.setAttribute('role','dialog');editor.setAttribute('aria-label','添加评论');
+   const title=element('div','sc-heading'),preview=element('div','sc-quote');
+   const field=element('textarea','sc-input');
+   field.placeholder='添加评论…';field.rows=3;field.setAttribute('aria-label','评论内容');
+   const buttons=element('div','sc-buttons');
+   const error=element('p','sc-error');error.setAttribute('role','alert');
+   const cancel=element('button','sc-cancel','取消'),send=element('button','sc-send','提交');
+   cancel.type=send.type='button';
+   buttons.append(cancel,send);
+   editor.append(title,preview,field,error,buttons);
+   document.body.append(trigger,editor);
+   const listeners=new AbortController();
+   const listen=(node,type,fn,capture=false)=>node.addEventListener(type,fn,{signal:listeners.signal,capture});
+   let current,selected,anchor,drag,custom,frame,marks=[],pending=false,timeout,focusCard;
+   let cards=new Map();
+   let composing=false,disposed=false;
+   function clearMarks(){
+     clearTimeout(timeout);
+     for(const m of marks)m.remove();
+     marks=[];
+     focusCard?.removeAttribute('aria-current');focusCard=null;
+   }
+   function hide(){
+     trigger.hidden=true;selected=null;custom=false;
+   }
+   function clear(){
+     cancelAnimationFrame(frame);
+     clearMarks();hide();drag=null;
+     if(document.activeElement===field)field.blur();
+     editor.hidden=true;field.value='';error.textContent='';
+   }
+   function place(box,r){
+     const view=window.visualViewport;
+     const x=view?.offsetLeft||0,y=view?.offsetTop||0;
+     const w=view?.width||innerWidth,h=view?.height||innerHeight;
+     const left=r.left+(r.width||0)/2-box.offsetWidth/2;
+     const below=r.bottom+9,above=r.top-9-box.offsetHeight;
+     const top=above>y+8?above:below;
+     box.style.left=Math.max(x+8,Math.min(x+w-box.offsetWidth-8,left))+'px';
+     box.style.top=Math.max(y+8,Math.min(y+h-box.offsetHeight-8,top))+'px';
+   }
+   function finish(pos,isDrag=false){
+     if(!editor.hidden)return;
+     if(!pos)return hide();
+     const end=passage(pos.side,pos.endK);
+     if(!end)return hide();
+     const rects=extent(end,pos);
+     anchor=rects.at(-1);
+     const bounds=pane(pos.side).getBoundingClientRect();
+     if(bounds.height&&(anchor.bottom<=bounds.top||anchor.top>=bounds.bottom)){
+       const start=passage(pos.side,pos.k);
+       if(!start)return hide();
+       anchor=extent(start,pos)[0];
+       if(anchor.bottom<=bounds.top||anchor.top>=bounds.bottom)return hide();
+     }
+     selected=pos;custom=isDrag;trigger.hidden=false;place(trigger,anchor);
+   }
+   function schedule(){
+     if(disposed||!editor.hidden||composing||drag||custom||!current)return;
+     cancelAnimationFrame(frame);
+     frame=requestAnimationFrame(()=>{
+       if(!drag&&!custom&&!disposed&&editor.hidden&&!composing&&document.activeElement!==trigger){
+         finish(fromDocument(current));
+       }
+     });
+   }
+   function compose(){
+     if(!selected||!current||!editor.hidden)return;
+     if(excerpt(current,selected)!==selected.quote)return hide();
+     clearMarks();marks=paint(selected);
+     trigger.hidden=true;editor.hidden=false;
+     title.textContent='添加评论 · '+location(selected);
+     preview.textContent=quoted(selected);
+     field.value='';send.disabled=true;
+     place(editor,anchor);field.focus({preventScroll:true});
+   }
+   trigger.onmousedown=e=>e.preventDefault();
+   trigger.onclick=compose;
+   cancel.onclick=clear;
+   field.oninput=()=>{error.textContent='';send.disabled=pending||!field.value.trim()};
+   send.onclick=async()=>{
+     const text=field.value.trim();
+     if(!text||!selected||pending)return;
+     if(current!==chapter()||excerpt(current,selected)!==selected.quote){
+       error.textContent='所选文字已变动，请复制评论内容后重新选择。';return;
+     }
+     const target=current;
+     const previous=(events()||[]).reduce((n,e)=>e?.kind==='selection'?Math.max(n,e.seq||0):n,0);
+     pending=true;send.disabled=cancel.disabled=field.readOnly=true;
+     try{
+       if(!await submit({kind:'selection',...selected,text}))throw Error();
+       if(disposed||target!==chapter())return;
+       clear();update();showPanel?.(previous);
+     }catch{
+       if(target===chapter()){
+         error.textContent='评论暂未提交，内容已保留。请检查状态后重试。';
+         field.focus({preventScroll:true});
+       }
+     }finally{
+       pending=false;send.disabled=cancel.disabled=field.readOnly=false;
+     }
+   };
+   function jump(pos,item){
+     if(!editor.hidden){field.focus({preventScroll:true});return}
+     hide();clearMarks();
+     showSide?.(pos.side);
+     const p=passage(pos.side,pos.k);
+     if(!p)return;
+     const panel=pane(pos.side),bounds=panel.getBoundingClientRect();
+     panel.scrollTop+=extent(p,pos)[0].top-bounds.top-panel.clientHeight*.3;
+     marks=paint(pos);
+     if(item.onscactivate)item.onscactivate();
+     else{focusCard=item;item.setAttribute('aria-current','true')}
+     timeout=setTimeout(clearMarks,4200);
+   }
+   function update(){
+     if(disposed)return;
+     const ch=chapter();
+     if(ch!==current){clear();cards.clear();current=ch}
+     if(selected&&excerpt(ch,selected)!==selected.quote){
+       clearMarks();
+       if(editor.hidden)hide();
+     }
+     const next=new Map(),items=[];
+     for(const [index,note] of (ch&&events()||[]).entries()){
+       if(note?.kind!=='selection'||typeof note.quote!=='string'||typeof note.text!=='string'||
+          (note.chapter&&note.chapter!==ch.id))continue;
+       const key='selection:'+(note.seq??note.version??'legacy-'+index);
+       if(next.has(key))continue;
+       // The same immutable event can be returned in successive snapshots.
+       // Keep the actual card, including keyboard focus, across tab changes.
+       const entry=cards.get(key)||card(ch,note,jump);
+       const pos=entry.sync();
+       next.set(key,entry);
+       items.push({key,k:note.k,from:pos?.start??note.start,note,card:entry.card});
+     }
+     cards=next;
+     if(ch)onCards?.(items);
+   }
+   listen(document,'keydown',e=>{
+     if(e.isComposing||composing)return;
+     if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='m'&&editor.hidden&&current){
+       if(!custom)finish(fromDocument(current));
+       if(selected){e.preventDefault();compose()}
+     }else if(e.key==='Escape'&&(!editor.hidden||!trigger.hidden)){
+       e.preventDefault();e.stopPropagation();if(!pending)clear();
+     }else if(editor.contains(e.target)){
+       if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();send.click()}
+       e.stopPropagation();
+     }else if(editor.hidden&&custom&&!e.metaKey&&!e.ctrlKey)clear();
+   },true);
+   listen(document,'compositionstart',()=>{composing=true;if(editor.hidden)hide()},true);
+   listen(document,'compositionend',()=>{composing=false},true);
+   listen(document,'selectionchange',schedule);
+   listen(document,'select',schedule,true);
+   listen(document,'keyup',e=>{if(e.key!=='Escape'&&!editor.contains(e.target))schedule()});
+   listen(document,'input',e=>{if(e.target.matches?.('.le-input')&&editor.hidden)clear()},true);
+   listen(document,'pointerdown',e=>{
+     if(trigger.contains(e.target)||editor.contains(e.target))return;
+     if(!editor.hidden){
+       if(!field.value.trim()&&!pending)clear();
+       else return;
+     }
+     clear();
+     if(e.button!==0||e.pointerType==='touch'||!e.target.matches?.('#right .le-input'))return;
+     const input=e.target,p=input.closest('.le-passage');
+     drag={field:input,p,id:e.pointerId,x:e.clientX,y:e.clientY};
+   },true);
+   function dragRange(e){
+     if(!drag||drag.id!==e.pointerId)return null;
+     const {p,field}=drag;
+     const target=document.elementFromPoint?.(e.clientX,e.clientY)||e.target;
+     const other=target.closest?.('#right .le-passage');
+     if(!other||p===other)return null;
+     const from=drag.from??=underPointer(p,drag.x,drag.y)||{
+       side:'b',k:rowOf(p),offset:StudioLines.toRawOffset(p,field.selectionDirection==='backward'?field.selectionEnd:field.selectionStart)
+     };
+     return selectionFrom(current,from,underPointer(other,e.clientX,e.clientY));
+   }
+   listen(document,'pointermove',e=>{
+     if(!drag||drag.id!==e.pointerId)return;
+     const pos=dragRange(e);
+     if(!pos&&!drag.range)return;
+     drag.range=pos;
+     clearMarks();
+     if(pos)marks=paint(pos);
+   },true);
+   listen(document,'pointerup',e=>{
+     if(!editor.hidden||trigger.contains(e.target))return;
+     if(drag){
+       const pos=dragRange(e)||drag.range;
+       const t=drag.field;drag=null;
+       if(pos){
+         t.setSelectionRange(t.selectionEnd,t.selectionEnd);
+         clearMarks();marks=paint(pos);finish(pos,true);
+         return;
+       }
+     }
+     schedule();
+   },true);
+   listen(document,'pointercancel',()=>{if(drag){drag=null;clearMarks()}},true);
+   listen(document,'scroll',e=>{
+     if(editor.hidden&&!drag&&(e.target===pane('a')||e.target===pane('b'))&&selected)finish(selected,custom);
+   },true);
+   function resize(){
+     if(!editor.hidden)place(editor,anchor);
+     else if(selected)finish(selected,custom);
+     clearMarks();
+     if(selected&&(custom||!editor.hidden))marks=paint(selected);
+   }
+   listen(window,'resize',resize);
+   if(window.visualViewport)listen(window.visualViewport,'resize',resize);
+   update();
+   function hasDraft(){return !disposed&&!editor.hidden&&(pending||!!field.value.trim())}
+   return {update,hasDraft,dispose(){disposed=true;listeners.abort();clear();cards.clear();trigger.remove();editor.remove()}};
+ }
+ return Object.freeze({mount,context,resolve});
+})();
+
+;
 // Read-only attribution for a shared review card. Event authors and times come
 // from the server's ordered chapter log, never from the viewer or a draft.
 globalThis.StudioHistory=(()=>{
@@ -990,14 +1714,11 @@ globalThis.StudioHistory=(()=>{
       if(!event||event.k!==target.k||(event.chapter!=null&&event.chapter!==target.chapter))continue;
       if(event.kind==='edit'){
         if(target.kind!=='content'||(event.id?event.id!==target.id:!target.manual))continue;
-      }else if(event.kind==='comment'){
-        if(event.id!==target.id||typeof event.text!=='string'||!event.text.trim())continue;
       }else if(event.kind==='review'){
         if(target.manual||event.id!==target.id||typeof event.accept!=='boolean'||
            (event.round!==1&&event.round!==2))continue;
       }else continue;
-      // Network retries may repeat a row. Identical comments committed at
-      // different sequence numbers are distinct and must both survive.
+      // Network retries may repeat a row.
       if(Number.isSafeInteger(event.seq)){
         if(seen.has(event.seq))continue;
         seen.add(event.seq);
@@ -1005,6 +1726,31 @@ globalThis.StudioHistory=(()=>{
       list.push(event);
     }
     return list.sort((a,b)=>(a.seq??a.version??0)-(b.seq??b.version??0));
+  }
+  // Posted messages are independent events. Only the earlier autosaving
+  // composer replaced the same person's draft (including clearing it).
+  function comments({chapter,events}){
+    const seen=new Set(),drafts=new Map(),posted=[];
+    const order=(a,b)=>(a.seq??a.version??0)-(b.seq??b.version??0);
+    const rows=(events||[]).filter(e=>e?.kind==='comment'&&typeof e.text==='string'&&
+      (e.chapter==null||e.chapter===chapter)).sort(order);
+    for(const event of rows){
+      const seq=event.seq??event.version;
+      if(seq!=null){
+        if(seen.has(seq))continue;
+        seen.add(seq);
+      }
+      const actor={id:event.actor?.id,name:nameOf(event)};
+      const note={...event,actor,seq};
+      if(event.posted===true){
+        if(note.text.trim())posted.push(note);
+        continue;
+      }
+      const key=JSON.stringify([event.id,event.k,event.actor?.id??event.round??null]);
+      if(note.text.trim())drafts.set(key,note);
+      else drafts.delete(key);
+    }
+    return [...drafts.values(),...posted].sort(order);
   }
   function author(props){
     const target=scope(props);
@@ -1027,24 +1773,18 @@ globalThis.StudioHistory=(()=>{
   function eventRow(event){
     const {kind,round,accept}=event;
     const stage=round===1?'一审':round===2?'二审':'';
-    const action=kind==='edit'?'修改了本段':kind==='review'?
-      stage+(accept?'同意':'不同意'):stage+'留言';
+    const action=kind==='edit'?'修改了本段':stage+(accept?'同意':'不同意');
     const entry=element('li','sh-entry sh-'+kind);
     if(kind==='review')entry.classList.add(accept?'sh-yes':'sh-no');
     const line=element('div','sh-byline');
     line.append(element('bdi','sh-name',nameOf(event)),element('span','sh-action',action),timestamp(event.at));
     entry.append(line);
-    if(kind==='comment'){
-      const note=element('p','sh-message',event.text);
-      note.dir='auto';
-      entry.append(note);
-    }
     return entry;
   }
   function render(props){
     const target=scope(props), entries=records(target,props.events);
     const root=element('section','sh-history');
-    root.setAttribute('aria-label',target.manual?'本段修改与留言记录':'建议与审阅记录');
+    root.setAttribute('aria-label',target.manual?'本段修改记录':'建议与审阅记录');
     const top=element('div','sh-top');
     root.append(top);
     if(!target.manual){
@@ -1093,8 +1833,21 @@ globalThis.StudioHistory=(()=>{
     }
     return root;
   }
-  return Object.freeze({render,author});
+  return Object.freeze({render,author,comments});
 })();
+
+;
+// Member identity is assigned by the authenticated server. Only immutable
+// published notes appear in the review filters, never another person's draft.
+const collaborationCards={
+  events:()=>remote.events,
+  activeRole:()=>remote.role,
+  onComment:payload=>remote.post(payload),
+  listComments:chapter=>StudioHistory.comments({chapter:chapter.id,events:remote.events}),
+  reviewHistory:(chapter,item)=>StudioHistory.render({
+    chapter:chapter.id,k:item.k,id:item.id,kind:item.tab,events:remote.events,actor:remote.user
+  })
+};
 
 ;
 /* Inline review uses the same sentence comparisons as the two reading panes. */
@@ -1159,49 +1912,50 @@ globalThis.StudioDetails = (() => {
     }
     return groups;
   }
-  function mount({host,toggle,locate,locateFigure,onResize,onDecide,onDecideFigure}) {
-    let chapter, analyses, round=1, tab='content', narrow, mobileOpen=false;
-    let decisions=new Map(), pending=new Map(), proposals=new Map();
+  const when=value=>{
+    if(!value)return '';
+    const d=new Date(value);
+    return Number.isNaN(+d)?'':d.toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+  };
+  function mount({host,toggle,locate,locateFigure,onResize,onDecide,onDecideFigure,onComment,onSubmit,onUpdate,
+                  events=c=>c.edits||[],listComments,reviewHistory,activeRole}) {
+    const journal=new Map();
+    let chapter,analyses,round=1,tab='all',mobileOpen=false,narrow,building=false;
+    let proposals,pending,decisions,edits=[],selections=[],comments=[],current=[],active;
     const reviewers=['','一审','二审'];
-    const title=node('div','md-top');
-    const caption=node('small','md-caption');
+    const title=node('div','md-top'),caption=node('small','md-caption');
     const close=button('md-close icon','×','收起审阅',()=>{setOpen(false);toggle.focus({preventScroll:true})});
     const roles=node('div','md-rounds');
-    roles.setAttribute('role','group');
-    roles.setAttribute('aria-label','当前审阅人');
-    roles.hidden=true;
-    title.append(node('h2','','审阅'),caption,roles,close);
-    const tabs=node('div','md-tabs');
-    tabs.setAttribute('role','tablist');
-    tabs.setAttribute('aria-label','审阅类型');
-    const issues=node('details','md-conflicts');
-    const views={};
-    // Keep separate scroll positions, highlighted cards and input elements.
-    for(const [key,label] of [['content','内容'],['figures','插图']]) {
-      const choice=button('md-tab',label,label,()=>setTab(key));
-      choice.id='md-tab-'+key;
-      choice.dataset.tab=key;
-      choice.setAttribute('role','tab');
-      choice.setAttribute('aria-controls','md-'+key);
-      choice.onkeydown=e=>{
-        if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
-        e.preventDefault();
-        const next=e.key==='Home'?'content':e.key==='End'?'figures':tab==='content'?'figures':'content';
-        setTab(next);
-        views[next].choice.focus({preventScroll:true});
-      };
-      tabs.append(choice);
-      const scroll=node('div','md-scroll');
-      scroll.id='md-'+key;
-      scroll.setAttribute('role','tabpanel');
-      scroll.setAttribute('aria-labelledby',choice.id);
-      const cards=node('div','md-list');
-      const empty=node('p','md-empty',key==='content'?'本章暂无内容修改':'本章暂无插图建议');
-      if(key==='content')scroll.append(issues);
-      scroll.append(cards,empty);
-      views[key]={key,choice,scroll,cards,empty,rows:[],selected:null,offset:0};
+    roles.setAttribute('role','group');roles.setAttribute('aria-label','当前审阅人');
+    if(!activeRole)for(const r of [1,2]){
+      const choice=button('md-round',reviewers[r],reviewers[r],()=>switchTo(r));
+      choice.dataset.round=String(r);roles.append(choice);
     }
-    host.replaceChildren(title,tabs,views.content.scroll,views.figures.scroll);
+    title.append(node('h2','','审阅'),caption,roles,close);
+    const tabs=node('div','md-tabs'),issues=node('details','md-conflicts');
+    tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','审阅类型');
+    // A card has exactly one DOM node. Moving it between filters preserves
+    // comment drafts, expanded details and the identity of each posted note.
+    const scroll=node('div','md-scroll'),cards=node('div','md-list'),empty=node('p','md-empty');
+    scroll.setAttribute('role','tabpanel');scroll.append(issues,cards,empty);
+    const views={},labels={all:'全部',content:'内容修改',figures:'插图',comments:'评论'};
+    const keys=Object.keys(labels);
+    for(const [i,key] of keys.entries()){
+      const choice=button('md-tab',labels[key],labels[key],()=>setTab(key));
+      choice.id='md-tab-'+key;choice.dataset.tab=key;
+      choice.setAttribute('role','tab');
+      choice.onkeydown=e=>{
+        const next={ArrowRight:(i+1)%keys.length,ArrowLeft:(i+keys.length-1)%keys.length,Home:0,End:keys.length-1}[e.key];
+        if(next==null)return;
+        e.preventDefault();setTab(keys[next]);views[tab].choice.focus({preventScroll:true});
+      };
+      tabs.append(choice);views[key]={choice,offset:0,selected:null};
+    }
+    const footer=node('div','md-feedback'),status=node('span','md-status','汇总全书意见，保存到本地');
+    status.setAttribute('role','status');
+    const submit=button('md-submit','提交修改意见','提交修改意见',submitFeedback);
+    footer.append(status,submit);
+    host.replaceChildren(title,tabs,scroll,...(onSubmit?[footer]:[]));
     function layout() {
       const small=window.innerWidth<955, open=!small||mobileOpen;
       const resize=narrow!==small||host.hidden===open;
@@ -1226,108 +1980,211 @@ globalThis.StudioDetails = (() => {
     }
     function setTab(key) {
       if(!Object.hasOwn(views,key))return;
+      if(key!=='comments')waitingSelection=null;
       const changed=tab!==key;
-      if(changed) {
-        finishComment();
-        views[tab].offset=views[tab].scroll.scrollTop;
-      }
+      if(changed){finishComment();views[tab].offset=scroll.scrollTop}
       tab=key;
-      for(const view of Object.values(views)) {
-        view.scroll.hidden=view.key!==tab;
-        view.choice.setAttribute('aria-selected',String(view.key===tab));
-        view.choice.tabIndex=view.key===tab?0:-1;
+      scroll.id='md-'+tab;
+      scroll.setAttribute('aria-labelledby',views[tab].choice.id);
+      for(const [id,v] of Object.entries(views)){
+        v.choice.setAttribute('aria-selected',String(id===tab));
+        v.choice.setAttribute('aria-controls',scroll.id);
+        v.choice.tabIndex=id===tab?0:-1;
       }
-      if(changed)views[tab].scroll.scrollTop=views[tab].offset;
-      showRoles();
+      display();
+      if(changed)scroll.scrollTop=views[tab].offset;
     }
-    function showRoles() {
-      roles.hidden=false;
-      roles.textContent=round?reviewers[round]+'权限':'编辑与留言';
+    function showRoles(){
+      if(activeRole){roles.textContent=round?reviewers[round]+'权限':'编辑与留言';return}
+      roles.hidden=!current.some(item=>item.tab!=='comments'&&!item.manual);
+      for(const choice of roles.children){
+        const r=Number(choice.dataset.round),count=current.filter(item=>item.round===r).length;
+        choice.textContent=reviewers[r]+' '+count;
+        choice.disabled=r===2&&round===1&&!current.some(item=>item.second);
+        choice.setAttribute('aria-pressed',String(r===round));
+        choice.title=reviewers[r]+'，待审 '+count+' 条';
+        choice.setAttribute('aria-label',choice.title);
+      }
     }
-    function activate(view,item) {
-      view.selected?.card.classList.remove('md-active');
-      view.selected?.card.removeAttribute('aria-current');
-      view.selected=item;
-      if(item) {
+    function activate(item){
+      if(active&&active!==item){
+        active.card.classList.remove('md-active');
+        active.card.removeAttribute('aria-current');
+      }
+      active=item;
+      if(item){
         item.card.classList.add('md-active');
         item.card.setAttribute('aria-current','true');
+        views[tab].selected=item.key;
       }
     }
-    // Scroll only this rail, without moving the text selection or editor.
-    function reveal(item) {
-      const view=views[item.tab];
+    const compare=(a,b)=>a.k-b.k||a.at-b.at||a.priority-b.priority||a.order-b.order;
+    function display(){
+      current=[...edits,...comments,...selections].filter(item=>tab==='all'||item.tab===tab).sort(compare);
+      const visible=new Set(current.map(item=>item.card));
+      for(const card of [...cards.children])if(!visible.has(card))card.remove();
+      // Avoid reparenting a focused textarea during a remote refresh.
+      let cursor=cards.firstElementChild;
+      for(const item of current){
+        if(cursor!==item.card)cards.insertBefore(item.card,cursor);
+        cursor=item.card.nextElementSibling;
+      }
+      issues.hidden=!['all','content'].includes(tab)||!issues.childElementCount;
+      empty.hidden=!!current.length||!issues.hidden;
+      empty.textContent={all:'本章暂无审阅记录',content:'本章暂无内容修改',figures:'本章暂无插图建议',comments:'本章暂无评论'}[tab];
+      activate(current.find(item=>item.key===views[tab].selected));
+      showRoles();
+    }
+    function reveal(item,center=true){
       setOpen(true);
-      setTab(item.tab);
-      activate(view,item);
-      const area=view.scroll.getBoundingClientRect(), target=item.card.getBoundingClientRect();
-      view.scroll.scrollTop+=target.top-area.top-Math.max(0,(area.height-target.height)/2);
+      if(tab!=='all'&&tab!==item.tab)setTab(item.tab);
+      activate(item);
+      if(!center)return;
+      const area=scroll.getBoundingClientRect(),target=item.card.getBoundingClientRect();
+      scroll.scrollTop+=target.top-area.top-Math.max(0,(area.height-target.height)/2);
     }
-    function find(view,k,id,fromB,fromA) {
-      const group=view.rows[k]||[];
-      if(id)return group.find(item=>item.id===id);
-      const manual=group.filter(item=>!item.id);
-      const side=fromB===undefined?'fromA':'fromB', at=fromB??fromA??0;
-      // The painted range may begin before its first changed word.
-      return manual.find(item=>item.ops.at(-1)[side]>=at)||manual.at(-1);
-    }
-    function select(k,id,fromB,fromA) {
-      const item=find(views.content,k,id,fromB,fromA);
+    function select(k,id,fromB,fromA){
+      const items=edits.filter(item=>item.k===k&&item.tab==='content');
+      const side=fromB===undefined?'fromA':'fromB',at=fromB??fromA??0;
+      const item=id?items.find(item=>item.id===id):
+        items.filter(item=>item.manual).reverse().sort((a,b)=>Math.abs((a[side]??a.at)-at)-Math.abs((b[side]??b.at)-at))[0];
       if(item)reveal(item);
       return !!item;
     }
-    function selectFigure(k,id) {
-      const item=find(views.figures,k,id);
+    function selectFigure(k,id){
+      const item=edits.find(item=>item.k===k&&item.figure&&item.id===id);
       if(item)reveal(item);
       return !!item;
     }
-    function jump(item) {
-      reveal(item);
-      if(item.figure)locateFigure(item.k,item.id);
-      else locate(item.k,item.fromB,item.fromA,item.id);
+    function jump(item){
+      activate(item);
+      const target=item.target||item;
+      if(narrow)setOpen(false);
+      if(target.figure)locateFigure(target.k,target.id);
+      else locate(target.k,target.fromB||0,target.fromA??target.fromB??0,target.manual?undefined:target.id);
     }
-    function addComment(item) {
-      const {card,k}=item;
-      const id=item.id||'manual-'+chapter.id+'-'+k;
-      const owner=chapter;
-      card.append(StudioHistory.render({
-        chapter:chapter.id,k,id:item.id,kind:item.tab,events:remote.events,actor:remote.user
-      }));
-      const field=node('textarea','md-comment');
-      field.rows=1;
-      field.placeholder='留言或建议';
-      field.setAttribute('aria-label',name(k)+'，以'+remote.user.name+'的身份留言');
-      field.value=remote.note(id);
-      let sent=field.value,composing=false;
-      function updateNote(){
-        if(composing||owner!==chapter||sent===field.value||!card.isConnected)return;
-        if(remote.comment(k,id,field.value))sent=field.value;
+    function clickable(item,label){
+      const card=item.card;
+      card.tabIndex=0;card.setAttribute('aria-label',label);
+      card.onkeydown=e=>{
+        if(e.target!==card||e.isComposing||!['Enter',' '].includes(e.key))return;
+        e.preventDefault();jump(item);
+      };
+      card.onclick=e=>{
+        if(e.defaultPrevented||e.target.closest('button,input,textarea,a,summary,details,select,label,form,[contenteditable]'))return;
+        const sel=document.getSelection();
+        if(sel&&!sel.isCollapsed&&(card.contains(sel.anchorNode)||card.contains(sel.focusNode)))return;
+        jump(item);
+      };
+    }
+    function switchTo(r){
+      if(r===round||r===2&&!current.some(item=>item.second))return;
+      finishComment();round=r;update(chapter,analyses);
+      if(active?.round===round)reveal(active);
+      else{
+        const first=current.find(item=>item.round===round);
+        if(first)reveal(first);
       }
-      field.oncompositionstart=()=>{composing=true};
-      field.oninput=e=>{if(!e.isComposing)updateNote()};
-      field.oncompositionend=field.onblur=()=>{composing=false;updateNote()};
-      field.onfocus=()=>activate(views[item.tab],item);
-      card.append(field);
     }
-
-    function addActions(item) {
+    // A browser draft is distinct from a successful write or file download.
+    let revision=0;
+    function setFeedbackStatus({ok,message}) {
+      status.classList.toggle('md-warning',!ok);
+      status.textContent=message||(ok?'已暂存于此浏览器':'暂存失败，请提交修改意见');
+      submit.title=ok?'提交全书修改意见':'重试提交修改意见';
+    }
+    async function submitFeedback() {
+      if(submit.disabled)return;
+      finishComment();
+      const submitting=revision;
+      submit.disabled=true;
+      submit.textContent='提交中…';
+      let result;
+      try {result=await onSubmit()}
+      catch {result={ok:false,message:'提交失败，请重试'};}
+      submit.disabled=false;
+      submit.textContent='提交修改意见';
+      if(submitting===revision)setFeedbackStatus(result||{ok:false,message:'未完成提交，请重试'});
+    }
+    function addComment(item){
+      const {id,k,card,manual}=item;
+      const owner=chapter,role=round;
+      const drafts=journal.get(owner);
+      const token=item.key+':'+role;
+      const form=node('form','md-compose');
+      const field=node('textarea','md-comment');
+      field.rows=1;field.placeholder='写评论…';
+      field.setAttribute('aria-label',name(k)+'，写评论');
+      field.value=drafts.get(token)||'';
+      const send=button('md-post','提交','提交评论',()=>post());
+      form.append(field,send);card.append(form);
+      let composing=false;
+      const sync=()=>{
+        if(field.value)drafts.set(token,field.value);else drafts.delete(token);
+        send.disabled=composing||!field.value.trim();
+      };
+      function post(){
+        if(!field.value.trim())return true;
+        if(composing||owner!==chapter||role!==round||!card.isConnected)return false;
+        const payload={kind:'comment',posted:true,id,k,round:role,text:field.value.trim()};
+        if(manual?.editSeq>0)payload.editSeq=manual.editSeq;
+        if(!onComment(payload))return false;
+        revision++;
+        field.value='';sync();refreshComments();display();
+        return true;
+      }
+      field.oninput=sync;field.oncompositionstart=()=>{composing=true;sync()};
+      field.oncompositionend=()=>{composing=false;sync()};
+      field.onkeydown=e=>{
+        if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();post()}
+      };
+      field.onfocus=()=>activate(item);
+      form.onsubmit=e=>{e.preventDefault();post()};
+      item.post=post;sync();
+    }
+    function addActions(item){
       const {id,k,round:stage,card}=item;
       if(stage!==round)return;
       const actions=node('div','md-actions');
-      for(const accept of [true,false]) {
+      for(const accept of [true,false]){
         const text=accept?'同意':'不同意';
         actions.append(button(accept?'md-accept':'md-reject',text,reviewers[stage]+'，'+text+name(k)+'的建议',event=>{
-          const view=views[item.tab];
-          if(event?.detail>1||round!==stage||tab!==item.tab||!view.rows[k]?.includes(item))return;
+          if(event?.detail>1||round!==stage||!current.includes(item))return;
           finishComment();
-          activate(view,item);
+          // A review and the comment typed directly below it travel together.
+          if(!item.post())return;
+          activate(item);
           const decide=item.figure?onDecideFigure:onDecide;
-          decide(id,accept,stage);
+          if(decide(id,accept,stage)&&onSubmit){
+            revision++;setFeedbackStatus({ok:true,message:'审阅已更新，可提交全书意见'});
+            if(active?.id===id)reveal(active);
+          }
         }));
       }
       card.append(actions);
     }
-    function entry(item) {
-      const {k,id,ops,figure}=item;
+    const summaries=new Map();
+    function describeManual(item,element){
+      const m=item.manual;
+      element.textContent=m.summary;
+      element.title='根据实际文字差异自动概括';
+      const key=JSON.stringify([item.owner.id,item.key,m.before,m.after]);
+      if(!summaries.has(key)){
+        const task=new Promise(resolve=>setTimeout(resolve,1250)).then(()=>{
+          if(!element.isConnected&&chapter!==item.owner)return null;
+          if(!edits.some(x=>x.key===item.key&&x.manual?.after===m.after))return null;
+          return StudioManual.summarize(m);
+        }).catch(()=>null);
+        summaries.set(key,task);
+        task.then(result=>{if(!result)summaries.delete(key)});
+      }
+      summaries.get(key).then(result=>{
+        if(result?.summary)element.textContent=result.summary;
+        if(result?.source==='ai')element.title='设备端 AI 根据文字差异整理的摘要';
+      });
+    }
+    function entry(item){
+      const {k,id,ops,figure,manual}=item;
       const proposal=figure||proposals.get(id);
       const decision=decisions.get(id);
       const state=figure?StudioReview.figureStatus(chapter,id):decision?.status;
@@ -1336,20 +2193,27 @@ globalThis.StudioDetails = (() => {
       const rejected=state==='rejected';
       const kind=rejected?'rejected':stage?'assistant':'manual';
       const card=item.card=node('article','md-change md-'+kind);
-      card.dataset.k=String(k);
-      if(id)card.dataset.id=id;
+      card.dataset.k=String(k);card.dataset.kind=item.tab;card.dataset.id=id;
+      if(manual?.editSeq)card.dataset.editSeq=String(manual.editSeq);
       if(stage)card.dataset.round=String(stage);
       const bar=node('div','md-bar');
       const label=stage===2?'一审通过，待二审':stage===1?'待一审':
         rejected?(decision?.round===2?'二审不同意':decision?.round===1?'一审不同意':'已撤回'):
-        !id||state==='manual'?'手改':decision?.round===2?'两审通过':'已同意';
-      bar.append(node('b','',name(k)),node('span','md-origin md-'+kind,label),
-        button('md-locate','定位','定位到'+name(k)+(figure?'的插图':'的修改'),()=>jump(item)));
-      card.append(bar);
+        manual?'手改':decision?.round===2?'两审通过':'已同意';
+      bar.append(node('b','',name(k)+(figure?' · 插图':'')),node('span','md-origin md-'+kind,label));
+      card.append(bar);clickable(item,name(k)+(figure?'的插图':'的内容修改'));
       if(figure?.title)card.append(node('h3','md-figure-title',figure.title));
-      const note=proposal?.note||(figure?'':brief(ops,''));
-      if(note)card.append(node('p','md-action detail-note',note));
-      if(rejected&&proposal) {
+      if(manual){
+        const byline=node('div','md-byline');
+        byline.append(node('bdi','',manual.actor?.name||(activeRole?'未署名':'本机')),node('time','',when(manual.at)));
+        const summary=node('p','md-action detail-note');
+        describeManual(item,summary);
+        card.append(byline,summary);
+      }else{
+        const note=proposal?.note||(figure?'':brief(ops,''));
+        if(note)card.append(node('p','md-action detail-note',note));
+      }
+      if(rejected&&proposal){
         const preview=node('details','md-preview');
         preview.append(node('summary','',figure?'回看已撤回的插图':'回看已撤回的建议'));
         if(figure)preview.ontoggle=()=>{
@@ -1358,67 +2222,114 @@ globalThis.StudioDetails = (() => {
         else preview.append(node('p','',proposal.after||'建议删除这段文字。'));
         card.append(preview);
       }
+      if(!manual&&reviewHistory)card.append(reviewHistory(chapter,item));
       addComment(item);
       if(stage)addActions(item);
       return card;
     }
-    function contentItems(k) {
-      const list=describe(k,analyses[k]);
-      // Keep withdrawn proposals and their comments at the original position.
-      for(const p of proposals.values()) {
-        if(p.k!==k||list.some(item=>item.id===p.id))continue;
-        const status=decisions.get(p.id)?.status;
-        if(!['accepted','rejected','manual'].includes(status))continue;
-        list.push({k,id:p.id,fromA:p.start,fromB:p.start,ops:[p]});
+    function refreshComments(){
+      const c=chapter;
+      const posts=listComments?listComments(c):[
+        ...(StudioReview.committed(c).comments||[]).map(n=>({...n,actor:{name:reviewers[n.round]}})),
+        ...(c.posts||[])
+      ];
+      const seen=new Set();comments=[];
+      for(const note of posts){
+        const key='comment:'+(note.seq??('old:'+note.id+':'+note.round));
+        if(seen.has(key)||!note.text?.trim())continue;
+        seen.add(key);
+        const id=note.id;
+        const figure=c.figures?.find(f=>f.id===id),proposal=proposals.get(id);
+        const k=note.k??figure?.k??proposal?.k;
+        if(!Number.isInteger(k))continue;
+        const target=edits.find(x=>x.id===id&&(!note.editSeq||x.manual?.editSeq===note.editSeq))||
+          {id,k,figure,fromB:proposal?.start||0,manual:id.startsWith('manual-')};
+        const card=node('article','md-change md-note');
+        card.dataset.kind='comments';card.dataset.parent=id;card.dataset.k=String(k);
+        if(note.seq!=null)card.dataset.seq=String(note.seq);
+        const item={key,k,tab:'comments',card,at:target.at??target.fromB??0,priority:1,order:comments.length,target};
+        const byline=node('div','md-byline');
+        byline.append(node('bdi','',note.actor?.name||'未署名'),node('time','',when(note.at)));
+        const title=name(k)+(figure?' · 插图':' · 内容')+(note.round===1?' · 一审意见':note.round===2?' · 二审意见':'评论');
+        card.append(byline,node('div','md-note-source',title),node('p','md-note-text',note.text));
+        clickable(item,title);comments.push(item);
       }
-      return list.sort((a,b)=>a.fromA-b.fromA);
     }
-    function update(c, source, k) {
-      const changed=chapter!==c, reset=changed||views.content.rows.length!==c.rows.length;
-      const all=reset||!Number.isInteger(k);
-      chapter=c;
-      analyses=source;
-      if(changed) {
-        round=remote.role;
+    let waitingSelection;
+    function setSelections(items){
+      selections=items.map((item,index)=>{
+        item.card.dataset.kind='comments';
+        const result={...item,tab:'comments',priority:1,order:index,at:item.from??0};
+        item.card.onscactivate=()=>activate(result);
+        return result;
+      });
+      if(!building&&chapter){display();revealNewSelection()}
+    }
+    function revealNewSelection(){
+      const newest=selections.at(-1);
+      if(tab==='comments'&&waitingSelection!=null&&newest?.note.seq>waitingSelection){
+        waitingSelection=null;
+        reveal(newest);
+      }
+    }
+    function showSelection(previous=0){
+      waitingSelection=previous;
+      setOpen(true);setTab('comments');revealNewSelection();
+    }
+    function update(c,source,k){
+      const changed=chapter!==c,all=changed||!Number.isInteger(k);
+      building=true;chapter=c;analyses=source;
+      if(changed){
+        waitingSelection=null;edits=[];selections=[];comments=[];active=null;issues.open=false;
+        summaries.clear();scroll.scrollTop=0;
+        for(const view of Object.values(views)){view.selected=null;view.offset=0}
+        if(!journal.has(c))journal.set(c,new Map());
+        round=activeRole?.()||(!activeRole?1:0);
         caption.textContent='第 '+c.id+' 章';
-        issues.open=false;
       }
       proposals=new Map((c.suggestions||[]).map(p=>[p.id,p]));
       pending=new Map(StudioReview.pending(c).map(p=>[p.id,p.round||1]));
       decisions=new Map(StudioReview.committed(c).decisions.map(d=>[d.id,d]));
-      if(all) {
+      if(all){
         const conflicts=StudioReview.conflicts(c);
-        issues.hidden=!conflicts.length;
-        issues.replaceChildren(node('summary','',conflicts.length+' 条建议未应用，已保留你的文字'),
+        issues.replaceChildren();
+        if(conflicts.length)issues.append(node('summary','',conflicts.length+' 条建议未应用，已保留你的文字'),
           ...conflicts.map(p=>node('p','',name(p.k)+'　'+p.reason)));
       }
-      for(const view of Object.values(views)) {
-        if(reset) {
-          view.rows=[];
-          view.cards.replaceChildren(...c.rows.map(()=>node('div','md-group')));
-          view.scroll.scrollTop=view.offset=0;
-          view.selected=null;
+      const prior=new Map(edits.map(item=>[item.key,item]));
+      const next=all?[]:edits.filter(item=>item.k!==k);
+      const include=(item,tab,key,at=0)=>{
+        const previous=prior.get(key);
+        if(previous&&previous.card.contains(document.activeElement)&&document.activeElement.classList.contains('md-comment')){
+          next.push(previous);return;
         }
-        const fill=i=>{
-          const group=view.cards.children[i];
-          // A background refresh must not detach a live Chinese IME input.
-          if(document.activeElement?.classList.contains('md-comment')&&group.contains(document.activeElement))return;
-          view.rows[i]=view.key==='content'?contentItems(i):
-            (c.figures||[]).filter(f=>f.k===i).map(figure=>({k:i,id:figure.id,figure}));
-          for(const item of view.rows[i])item.tab=view.key;
-          group.replaceChildren(...view.rows[i].map(entry));
-        };
-        if(all)c.rows.forEach((_,i)=>fill(i));else fill(k);
-        if(view.selected&&(all||view.selected.k===k)) {
-          const {k,id,fromB,fromA}=view.selected;
-          activate(view,find(view,k,id,fromB,fromA));
+        Object.assign(item,{tab,key,at,priority:0,order:next.length,owner:c});
+        entry(item);next.push(item);
+      };
+      const group=i=>{
+        for(const item of describe(i,source[i])){
+          if(item.id&&decisions.get(item.id)?.status!=='manual')include(item,'content','text:'+item.id,item.fromB);
         }
-        view.empty.hidden=view.key==='content'&&!issues.hidden||view.rows.some(group=>group?.length);
+        for(const p of proposals.values()){
+          if(p.k!==i||next.some(item=>item.id===p.id))continue;
+          if(['accepted','rejected'].includes(decisions.get(p.id)?.status))
+            include({k:i,id:p.id,fromA:p.start,fromB:p.start,ops:[p]},'content','text:'+p.id,p.start);
+        }
+        for(const figure of c.figures||[])if(figure.k===i)
+          include({k:i,id:figure.id,figure},'figures','figure:'+figure.id,Number.MAX_SAFE_INTEGER);
+      };
+      if(all)c.rows.forEach((_,i)=>group(i));else group(k);
+      for(const m of StudioManual.records(c,events(c),source)){
+        if(!all&&m.k!==k)continue;
+        include({k:m.k,id:m.id,fromA:m.fromA??m.fromB,fromB:m.fromB,manual:m},
+          'content',m.id+':'+(m.editSeq||'legacy:'+m.fromB),m.fromB);
       }
-      setTab(tab);
-      layout();
+      edits=next;
+      refreshComments();onUpdate?.();building=false;
+      setTab(tab);layout();revealNewSelection();
     }
-    return {update,setOpen,select,selectFigure,setTab,getTab:()=>tab,getRound:()=>round};
+    return {update,setOpen,select,selectFigure,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
+      setSelections,showSelection,hasDrafts:()=>[...journal.values()].some(drafts=>[...drafts.values()].some(s=>s.trim()))};
   }
   return {mount,proposalNote};
 })();
@@ -1467,18 +2378,26 @@ globalThis.StudioRemote=(()=>{
     function push(op){
       if(!active||!current||opening)return false;
       const last=queue.at(-1);
-      if(last&&!last.requestId&&op.kind!=='review'&&op.kind===last.kind&&last.k===op.k&&last.id===op.id){
+      if(last&&!last.requestId&&!op.posted&&!last.posted&&op.editBatch===last.editBatch&&['edit','comment'].includes(op.kind)&&op.kind===last.kind&&last.k===op.k&&last.id===op.id){
         last.text=op.text;
       }else queue.push(op);
       status();
-      if(op.kind==='review'){lock();flush()}else schedule();
+      if(op.kind==='review'||op.kind==='selection'||op.posted){lock();flush()}else schedule();
       return true;
     }
-    function edit(k,text){return push({kind:'edit',k,text})}
+    function edit(k,text,editBatch){return push({kind:'edit',k,text,editBatch})}
+    function post({id,k,text,editSeq}){
+      if(failure?.conflict||!text.trim())return false;
+      return push({kind:'comment',posted:true,k,id,text,...(editSeq?{editSeq}:{})});
+    }
     function comment(k,id,text){
       if(!push({kind:'comment',k,id,text}))return false;
       myNotes.set(id,text);
       return true;
+    }
+    function selection({side,k,start,endK,end,quote,text}){
+      if(failure?.conflict)return false;
+      return push({kind:'selection',side,k,start,endK,end,quote,text});
     }
     function review(k,id,round,accept){
       if(failure||role!==round||!role||queue.some(op=>op.kind==='review'))return false;
@@ -1486,7 +2405,7 @@ globalThis.StudioRemote=(()=>{
     }
     function localInputs(){
       const items=new Map();
-      for(const op of queue)items.set(op.kind+':'+(op.id||op.k),{...op});
+      for(const op of queue)items.set(op.kind==='selection'||op.posted?op:op.kind+':'+(op.id||op.k),{...op});
       return [...items.values()];
     }
     async function flush(){
@@ -1611,7 +2530,7 @@ globalThis.StudioRemote=(()=>{
       active=false;clearInterval(watcher);clearTimeout(timer);controller.abort();
       myNotes.clear();queue.length=0;events=[];current=null;
     }
-    return Object.freeze({start,open,edit,review,comment,status,dirty,flush,poll,reload,dispose,user,role,
+    return Object.freeze({start,open,edit,review,comment,post,selection,status,dirty,flush,poll,reload,dispose,user,role,
       note:id=>myNotes.get(id)||'',get events(){return events},
       check:()=>failure?.conflict?ui.issue(failure,localInputs()):dirty()?flush():poll()});
   }
@@ -1690,11 +2609,22 @@ function updateStats(){
 }
 // Analyze raw text once per changed row. The reader uses sentence ranges,
 // while the panel groups the edits into short, navigable descriptions.
-let analyses=[];
+let analyses=[],selectionPanel;
 const detailPanel=StudioDetails.mount({
  host:$('detailPanel'),toggle:$('detailToggle'),locate:locateEdit,onResize:align,
  onDecide:decideReview,onDecideFigure:decideFigure,locateFigure,
-
+ onUpdate:()=>selectionPanel?.update(),
+ ...collaborationCards
+});
+selectionPanel=StudioSelection.mount({
+ chapter:()=>ch,onCards:detailPanel.setSelections,
+ events:()=>ch?remote.events:[],submit:async payload=>{if(!remote.selection(payload))return false;await remote.flush();return true},
+ showPanel:detailPanel.showSelection,
+ showSide:side=>{
+  if(changes)filter(false);
+  if(innerWidth<955)detailPanel.setOpen(false);
+  showSide(side==='b');reading=side==='b'?r:l
+ }
 });
 function analyzeLine(c,k){return StudioSentences.forRow(c,k)}
 function locateEdit(k,fromB=0,fromA=fromB,id){
@@ -1777,6 +2707,13 @@ function locateFigure(k,id){
  if(sync&&!mobile.matches)l.scrollTop=r.scrollTop;
  progress()
 }
+function canSwitchChapter(c){
+ if(c!==ch&&selectionPanel?.hasDraft?.()){
+  drawer(false);toast('选区评论尚未提交，请先提交或取消。');
+  return false
+ }
+ return true
+}
 function drawChapter(c,pos){
  if(ch)positions[ch.id+changes]=[l.scrollTop,r.scrollTop];
  ch=c;drawer(false);toc();
@@ -1806,12 +2743,25 @@ function sizePair(left,right){
   l.scrollTop=r.scrollTop
  }
 }
+// Batch typing on one paragraph, separating distinct visits and pauses.
+let activeEdit;
+function batchId(k){
+ const now=Date.now();
+ if(!activeEdit||activeEdit.chapter!==ch||activeEdit.k!==k||now-activeEdit.at>=1200){
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+  activeEdit={chapter:ch,k,id};
+ }
+ activeEdit.at=now;
+ return activeEdit.id
+}
+r.addEventListener('focusout',e=>{if(e.target.classList.contains('le-input'))activeEdit=null});
 function editLine(passage,value,composing=false){
  const row=passage.closest('.row'),k=Number(row.dataset.row);
  if(!ch.rows[k]||!r.contains(passage))return;
  reading=r;
  if(composing){sizePair(l.querySelector('[data-row="'+k+'"]'),row);return}
- if(StudioReview.edit(ch,k,value))remote.edit(k,value);
+ const before=ch.rows[k].b;
+ if(StudioReview.edit(ch,k,value))remote.edit(k,value,batchId(k));
  refreshLine(k)
 }
 // A decision may change just the round, just the colour, or the text.
@@ -2059,7 +3009,7 @@ window.addEventListener('resize',()=>{if(mobile.matches)reading=document.body.cl
 let remote,live=false,composing=false,lastSync={},recovery=[],deferred=false;
 const surface=$('workspace'),startup=$('startup');
 const info=$('saveStatus');
-function select(c,pos){return remote.open(c,pos)}
+function select(c,pos){return canSwitchChapter(c)&&remote.open(c,pos)}
 function decideReview(id,accept,stage){
  const item=StudioReview.pending(ch).find(p=>p.id===id);
  return !!item&&item.round===stage&&remote.review(item.k,id,stage,accept);
@@ -2087,8 +3037,9 @@ function showInputs(items,collision){
  put('p',collision?'当前输入没有覆盖其他人的修改。载入新版后，仍可在本页查看和复制下方文字。':
   '这些输入仅留在本页，未再次提交。请核对新版后自行合并，退出前复制需要的内容。');
  for(const item of items){
-   const action=item.kind==='edit'?'正文':item.kind==='comment'?'留言':item.accept?'同意':'不同意';
+   const action=item.kind==='edit'?'正文':item.kind==='comment'?'留言':item.kind==='selection'?'选区评论':item.accept?'同意':'不同意';
    put('h3','第 '+item.chapter+' 章 · '+(item.k?'第 '+item.k+' 段':'标题')+' · '+action);
+   if(item.kind==='selection')put('blockquote',(item.side==='a'?'原稿':'修改稿')+' · '+item.quote).className='input-recovery';
    if(item.text!==undefined)put('p',item.text||'（清空）').className='input-recovery';
  }
  const action=put('button',collision?'载入最新版本并保留输入':'已核对，清除临时记录');
@@ -2124,16 +3075,6 @@ function waitForInput(){
 surface.addEventListener('compositionstart',()=>{composing=true},true);
 surface.addEventListener('compositionend',()=>{composing=false;setTimeout(waitForInput,0)},true);
 surface.addEventListener('focusout',event=>{
- const item=event.target.closest('.md-change');
- if(item&&event.target.classList.contains('md-comment')){
-   const id=item.dataset.id||undefined,k=Number(item.dataset.k);
-   const kind=item.closest('#md-figures')?'figures':'content';
-   setTimeout(()=>{
-     if(!live||!item.isConnected)return;
-     const old=item.querySelector('.sh-history');
-     if(old)old.replaceWith(StudioHistory.render({chapter:ch.id,id,k,kind,events:remote.events,actor:remote.user}));
-   },0);
- }
  setTimeout(waitForInput,0);
 });
 info.onclick=()=>{
@@ -2147,7 +3088,7 @@ document.addEventListener('keydown',event=>{
  }
 });
 window.addEventListener('beforeunload',event=>{
- if(live&&(remote?.dirty()||recovery.length)){event.preventDefault();event.returnValue=''}
+ if(live&&(remote?.dirty()||recovery.length||detailPanel.hasDrafts()||selectionPanel?.hasDraft?.())){event.preventDefault();event.returnValue=''}
 });
 window.openStudio=async session=>{
  if(live||!session?.user?.id||typeof session.request!=='function')return;
@@ -2178,9 +3119,9 @@ window.syncStudio=async()=>{
  if(!live)return true;
  if(composing)return false;
  document.activeElement?.blur();
- return await remote.flush()&&!remote.dirty()&&!recovery.length;
+ return await remote.flush()&&!remote.dirty()&&!recovery.length&&!detailPanel.hasDrafts()&&!selectionPanel?.hasDraft?.();
 };
 window.closeStudio=()=>{
- live=false;remote?.dispose();recovery=[];book=[];ch=null;analyses=[];
+ live=false;selectionPanel?.dispose();remote?.dispose();recovery=[];book=[];ch=null;analyses=[];
  document.body.replaceChildren();
 };

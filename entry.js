@@ -98,15 +98,18 @@
     $('status').textContent='登录已过期，请重新输入共享密码。'
   }
   const digits=text=>text.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
-  $('pin').addEventListener('paste',event=>{
+  const fourDigits=text=>/^[0-9]{4}$/.test(text);
+  const personalPrompt='个人密码须为四位半角数字。';
+  for(const field of [$('pin'),$('newPassword'),$('password')])field.addEventListener('paste',event=>{
     if(!event.clipboardData)return;
-    const field=event.target;
-    const text=digits(event.clipboardData.getData('text').trim());
+    const raw=event.clipboardData.getData('text');
+    const shared=field.id==='pin';
+    const text=shared?digits(raw.trim()):raw;
     event.preventDefault();
     const value=text.length===4?text:
       field.value.slice(0,field.selectionStart)+text+field.value.slice(field.selectionEnd);
-    if(!/^\d{1,4}$/.test(value)){
-      field.value='';message(field,'请输入四位数字。');return
+    if(!/^[0-9]{1,4}$/.test(value)){
+      field.value='';message(field,shared?'请输入四位数字。':personalPrompt);return
     }
     field.value=value;message(field,'')
   });
@@ -118,7 +121,7 @@
     if(working||gate||$('unlockForm').hidden)return;
     const field=$('pin');
     field.value=digits(field.value);
-    if(!/^\d{4}$/.test(field.value)){message(field,'请输入四位数字。');return}
+    if(!fourDigits(field.value)){message(field,'请输入四位数字。');return}
     const turn=begin();
     $('openReader').textContent='正在打开…';
     try{
@@ -148,8 +151,8 @@
     if(!name.value||Array.from(name.value).length>24||/[\s\p{C}]/u.test(name.value)){
       message(name,'姓名限 1 至 24 个字符，请勿使用空格。');return
     }
-    if(Array.from(password.value).length<8||Array.from(password.value).length>128){
-      message(password,'个人密码需要 8 至 128 个字符。');return
+    if(!fourDigits(password.value)){
+      message(password,personalPrompt);return
     }
     const turn=begin();
     try{
@@ -164,7 +167,7 @@
       if(err.status===401||err.code==='EXPIRED'){expired();return}
       busy(false);password.value='';
       const weak=err.code==='WEAK_PASSWORD';
-      message(weak?password:name,errorText(err,weak?'请换一个更强的个人密码。':
+      message(weak?password:name,errorText(err,weak?personalPrompt:
         err.status===409?'这个姓名已被使用，请换一个。':'无法创建身份，请检查姓名和密码。'))
     }
   };
@@ -172,7 +175,7 @@
     event.preventDefault();
     if(working||!gate||!chosen||$('loginForm').hidden)return;
     const field=$('password');
-    if(!field.value){message(field,'请输入个人密码。');return}
+    if(!fourDigits(field.value)){message(field,personalPrompt);return}
     const turn=begin();
     let signedIn=false;
     try{
