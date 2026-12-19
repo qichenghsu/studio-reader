@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>书稿协作 · 校订 Studio</title>
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
+<link rel="stylesheet" href="./workspace.css">
+<script defer src="./workspace-ui.js"></script>
+
+</head>
+<body>
+<div id="startup" role="status"><span>正在同步章节…</span><button type="button" hidden>重新加载</button></div>
+<div id="workspace" hidden>
+<aside id="aside" aria-label="书稿目录">
+  <div class="book-name">
+    <div class="mast"><i data-ico="books"></i><span>校订 STUDIO</span></div>
+    <h1>书稿协作</h1>
+    <button class="icon mobile" id="closeAside" aria-label="收起目录" data-ico="x"></button>
+  </div>
+  <div class="toc-head"><b>章节目录</b><span id="chapterCount"></span></div>
+  <nav id="toc" aria-label="选择章节"></nav>
+</aside>
+<div id="scrim"></div>
+<main>
+  <header>
+    <div class="bar-left"><button class="icon" id="toggleAside" title="展开或收起章节目录" aria-controls="aside" aria-expanded="false" aria-label="章节目录" data-ico="sidebar"></button>
+      <button id="crumb" title="查看章节目录" aria-controls="aside" aria-expanded="false"></button>
+    </div>
+    <div class="modes" role="group" aria-label="内容筛选">
+      <button id="all" aria-pressed="true"><i data-ico="columns"></i>全文对照</button>
+      <button id="changes" aria-pressed="false"><i data-ico="diff"></i>仅看修改<span id="badge">0</span></button>
+    </div>
+    <div class="tools">
+      <button class="icon" id="search" title="搜索全书 (⌘ K)" aria-label="搜索全书" data-ico="search"></button>
+      <button class="icon" id="type" title="阅读设置" aria-label="阅读设置" aria-expanded="false">Aa</button>
+      <button class="icon" id="focus" title="专注阅读" aria-label="专注阅读" data-ico="expand"></button>
+      <button type="button" id="detailToggle" aria-controls="detailPanel" aria-expanded="false" title="展开或收起审阅区">审阅</button>
+      <span class="divider"></span>
+
+    </div>
+    <div class="popup" id="typeMenu" hidden>
+      <div><b>阅读字体</b><div class="choices"><button data-font="serif">宋体</button><button data-font="sans">黑体</button></div></div>
+      <div><b>字号</b><div class="choices"><button id="smaller" aria-label="减小字号" data-ico="minus"></button><output id="fontSize"></output><button id="bigger" aria-label="增大字号" data-ico="plus"></button></div></div>
+      <div><b>行距</b><div class="choices"><button data-space="1.7">紧凑</button><button data-space="2">适中</button><button data-space="2.3">宽松</button></div></div>
+      <hr><div><label for="numbers">显示段落编号</label><input class="switch" id="numbers" type="checkbox" checked></div>
+      <div><label for="highlight">高亮差异</label><input class="switch" id="highlight" type="checkbox" checked></div>
+    </div>
+  </header>
+  <div class="column-head">
+    <button class="col-name active" id="leftName"><i data-ico="book"></i><b>原稿</b><i data-ico="lock"></i><span id="leftCount"></span></button>
+    <div class="draft-head">
+      <button class="col-name" id="rightName"><i data-ico="pen"></i><b>修改稿</b><span id="rightCount"></span></button>
+      <small id="editHint"><span class="key-manual">手改及已确认</span><span class="key-assistant">待审</span><span class="off-hint">高亮已关闭 · Aa 可开启</span></small>
+      <button id="copyChapter" type="button" title="复制本章已确认的正文">复制整章</button>
+
+    </div>
+    <button id="sync" class="icon" aria-label="同步滚动" aria-pressed="true" title="已同步滚动，点击解除" data-ico="link"></button>
+  </div>
+  
+  <div id="panes">
+    <section id="left" class="pane" aria-label="原稿正文" tabindex="0"></section>
+    <section id="right" class="pane" aria-label="修改稿正文" tabindex="0"></section>
+    <div id="empty" hidden><i data-ico="checkCircle"></i><h3>本章暂无修改</h3><p>修改稿与原稿一致</p><button class="minor" id="backAll">返回全文对照</button></div>
+  </div>
+  <footer>
+    <div id="track"><span></span></div>
+    <div id="status"></div><span class="divider"></span><span id="paragraphCount"></span>
+    <span class="spacer"></span>
+    <button id="saveStatus" type="button" aria-live="polite"></button>
+    <span id="percent"></span>
+    <div class="turn"><button id="prev"><i data-ico="prev"></i>上一章</button><button id="next">下一章<i data-ico="next"></i></button></div>
+  </footer>
+</main>
+<section id="detailPanel" hidden aria-label="审阅"></section>
+</div>
+<dialog id="dialog"><div id="dialogContent"></div></dialog>
+<div role="status" aria-live="polite" id="toast" hidden></div>
+</body></html>

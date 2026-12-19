@@ -1,0 +1,127 @@
+:root {
+  color-scheme: light;
+  --ink: #212d29;
+  --green: #27604f;
+  --line: #dfe5df;
+  font: 400 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: #f6f7f4;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, p { margin: 0 }
+button, input { font: inherit; color: inherit }
+button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  font-weight: 550;
+}
+button:disabled { opacity: .54; cursor: default }
+:focus-visible { outline: 3px solid #719784; outline-offset: 3px }
+#gate {
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: clamp(18px, 5vw, 48px);
+}
+.panel {
+  width: min(100%, 368px);
+  padding: clamp(22px, 6vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: 0 8px 30px #17362408;
+}
+.mast {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .12em;
+}
+.mast svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round }
+h1 {
+  margin: 13px 0 30px;
+  font: 650 26px/1.4 "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+}
+label { display: block; font-size: 14px; font-weight: 550; margin-bottom: 8px }
+input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  height: 52px;
+  font-size: 16px;
+  border-radius: 8px;
+  border: 1px solid #afbeb4;
+  background: #fff;
+  caret-color: var(--green);
+}
+input:focus { outline: 3px solid #e4eee8; border-color: var(--green) }
+input[aria-invalid="true"] { border-color: #ac5037 }
+.panel [role="status"], noscript { color: #933d29; font-size: 13px; line-height: 1.55 }
+.panel [role="status"] { margin: 6px 0 9px; min-height: 21px }
+.primary { width: 100%; background: var(--green); color: #fff; min-height: 46px }
+.primary:enabled:hover { background: #1b4a3e }
+#reader {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  background: white;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--line);
+  background: #f6f7f4;
+}
+.bar button { min-height: 44px; font-size: 14px; padding: 0 9px; color: var(--green) }
+.bar button:hover { background: #e2ece5 }
+#workspace, #workspace iframe { width: 100%; height: 100%; min-height: 0; display: block; border: 0 }
+@media (max-width: 420px) {
+  #gate { grid-template-columns: minmax(0, 1fr) }
+  .panel { padding: 26px 22px }
+}
+
+#pin { padding-left: calc(12px + .6em); font-size: 22px; text-align: center; letter-spacing: .6em }
+input + label { margin-top: 18px }
+#createdHint { margin: -14px 0 20px; color: #51655b; font-size: 14px }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  padding: 0; margin: -1px; border: 0;
+}
+.outlined, .secondary { width: 100%; min-height: 44px; color: var(--green) }
+.outlined { border: 1px solid #c9d7ce }
+.secondary { margin: 7px 0 -10px; font-size: 14px }
+.outlined:enabled:hover, .secondary:enabled:hover, .identity:enabled:hover { background: #edf5ef }
+#identityHeading:focus { outline: 0 }
+#memberList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+#membersStatus:empty { min-height: 0; margin: 18px 0 0 }
+.identity, #chosen, #signedIn { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere }
+.identity { padding: 17px 7px; flex-direction: column; background: #f7f9f6; border: 1px solid var(--line) }
+.avatar {
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center;
+  border-radius: 50%; font: 550 20px/1.2 "Songti SC", "STSong", serif;
+  color: #215442; background: #dcece3;
+}
+.tone-1 { color: #674e29; background: #f6ebd6 }
+.tone-2 { color: #364d78; background: #e2ebf9 }
+.tone-3 { color: #76435b; background: #f6e5ec }
+.bar { gap: 8px }
+#signedIn { margin-left: auto; font-size: 14px; font-weight: 550; min-width: 0 }
+#signedIn .avatar { width: 28px; height: 28px; font-size: 15px }
+#signedIn .name { text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.bar button { white-space: nowrap; flex: none }
+@media(max-width: 500px) {
+  .bar .mast { display: none }
+  #signedIn { margin: 0 auto 0 0 }
+}

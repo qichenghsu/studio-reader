@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; worker-src 'none'; frame-src 'self'; connect-src https://dtlfizarticbntjrotcc.supabase.co; script-src 'self'; style-src 'self'; img-src data:">
+  <meta name="studio-api" content="https://dtlfizarticbntjrotcc.supabase.co/functions/v1/studio">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>校订 Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./entry.css">
+  <script defer src="./auth-client.js"></script>
+  <script defer src="./workspace.js"></script>
+  <script defer src="./entry.js"></script>
+</head>
+<body>
+  <main id="gate">
+    <div class="panel">
+      <div class="mast">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16m4-16v16m4-16v16m3-16 5 15"/></svg>
+        校订 STUDIO
+      </div>
+      <form id="unlockForm" method="post" novalidate>
+        <h1>打开校订台</h1>
+        <label for="pin">四位共享密码</label>
+        <input id="pin" name="shared-password" type="password" inputmode="numeric"
+          enterkeyhint="go" autocomplete="section-gate current-password" autocapitalize="off"
+          spellcheck="false" pattern="[0-9]{4}" minlength="4" maxlength="4"
+          aria-describedby="status" required disabled>
+        <p id="status" role="status" aria-live="polite"></p>
+        <noscript>请开启 JavaScript 后重新打开链接。</noscript>
+        <button id="openReader" class="primary" type="submit" disabled>打开</button>
+      </form>
+      <section id="identities" aria-labelledby="identityHeading" hidden>
+        <h1 id="identityHeading" tabindex="-1">选择身份</h1>
+        <div id="memberList"></div>
+        <p id="membersStatus" role="status"></p>
+        <button id="newMember" type="button" class="outlined">＋ 新增身份</button>
+        <button id="leaveTeam" type="button" class="secondary">退出</button>
+      </section>
+      <form id="createForm" method="post" hidden novalidate>
+        <h1>新增身份</h1>
+        <label for="newName">姓名</label>
+        <input id="newName" name="username" autocomplete="section-add username" required>
+        <label for="newPassword">个人密码</label>
+        <input id="newPassword" name="password" type="password" placeholder="8 至 128 个字符"
+          autocomplete="section-add new-password" aria-describedby="createStatus" required>
+        <p id="createStatus" role="status"></p>
+        <button class="primary" type="submit">创建身份</button>
+        <button class="secondary back" type="button">返回选择</button>
+      </form>
+      <form id="loginForm" method="post" hidden novalidate>
+        <h1 id="chosen"></h1>
+        <p id="createdHint" hidden>身份已创建，请输入个人密码登录。</p>
+        <input class="visually-hidden" tabindex="-1" aria-label="姓名" id="loginName" name="username"
+          autocomplete="section-person username" readonly>
+        <label for="password">个人密码</label>
+        <input id="password" name="password" type="password" autocomplete="section-person current-password"
+          enterkeyhint="go" aria-describedby="loginStatus" required>
+        <p id="loginStatus" role="status"></p>
+        <button class="primary" type="submit">登录</button>
+        <button class="secondary back" type="button">切换身份</button>
+      </form>
+    </div>
+  </main>
+  <section id="reader" aria-label="协作校订台" hidden>
+    <div class="bar">
+      <span class="mast">校订 STUDIO</span>
+      <span id="signedIn"></span>
+      <button type="button" id="switchMember">切换身份</button>
+      <button type="button" id="lockReader">退出</button>
+    </div>
+    <div id="workspace"></div>
+  </section>
+</body>
+</html>
