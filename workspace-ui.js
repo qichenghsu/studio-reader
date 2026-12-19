@@ -1864,6 +1864,7 @@ globalThis.StudioDetails = (() => {
   function button(cls, text, title, action) {
     const e = node('button',cls,text);
     e.type = 'button';
+    e.dataset.slot=cls==='md-tab'?'tabs-trigger':cls==='md-round'?'toggle-group-item':'button';
     e.title = title;
     e.setAttribute('aria-label',title);
     e.onclick = action;
@@ -1926,6 +1927,7 @@ globalThis.StudioDetails = (() => {
     const title=node('div','md-top'),caption=node('small','md-caption');
     const close=button('md-close icon','×','收起审阅',()=>{setOpen(false);toggle.focus({preventScroll:true})});
     const roles=node('div','md-rounds');
+    roles.dataset.slot=activeRole?'badge':'toggle-group';
     roles.setAttribute('role','group');roles.setAttribute('aria-label','当前审阅人');
     if(!activeRole)for(const r of [1,2]){
       const choice=button('md-round',reviewers[r],reviewers[r],()=>switchTo(r));
@@ -1933,7 +1935,7 @@ globalThis.StudioDetails = (() => {
     }
     title.append(node('h2','','审阅'),caption,roles,close);
     const tabs=node('div','md-tabs'),issues=node('details','md-conflicts');
-    tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','审阅类型');
+    tabs.dataset.slot='tabs-list';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','审阅类型');
     // A card has exactly one DOM node. Moving it between filters preserves
     // comment drafts, expanded details and the identity of each posted note.
     const scroll=node('div','md-scroll'),cards=node('div','md-list'),empty=node('p','md-empty');
@@ -1987,6 +1989,7 @@ globalThis.StudioDetails = (() => {
       scroll.id='md-'+tab;
       scroll.setAttribute('aria-labelledby',views[tab].choice.id);
       for(const [id,v] of Object.entries(views)){
+        v.choice.dataset.state=id===tab?'active':'inactive';
         v.choice.setAttribute('aria-selected',String(id===tab));
         v.choice.setAttribute('aria-controls',scroll.id);
         v.choice.tabIndex=id===tab?0:-1;
@@ -2112,8 +2115,9 @@ globalThis.StudioDetails = (() => {
       const drafts=journal.get(owner);
       const token=item.key+':'+role;
       const form=node('form','md-compose');
+      form.dataset.slot='input-group';
       const field=node('textarea','md-comment');
-      field.rows=1;field.placeholder='写评论…';
+      field.dataset.slot='input-group-control';field.rows=1;field.placeholder='写评论…';
       field.setAttribute('aria-label',name(k)+'，写评论');
       field.value=drafts.get(token)||'';
       const send=button('md-post','提交','提交评论',()=>post());
@@ -2193,14 +2197,16 @@ globalThis.StudioDetails = (() => {
       const rejected=state==='rejected';
       const kind=rejected?'rejected':stage?'assistant':'manual';
       const card=item.card=node('article','md-change md-'+kind);
-      card.dataset.k=String(k);card.dataset.kind=item.tab;card.dataset.id=id;
+      card.dataset.slot='card';card.dataset.k=String(k);card.dataset.kind=item.tab;card.dataset.id=id;
       if(manual?.editSeq)card.dataset.editSeq=String(manual.editSeq);
       if(stage)card.dataset.round=String(stage);
       const bar=node('div','md-bar');
       const label=stage===2?'一审通过，待二审':stage===1?'待一审':
         rejected?(decision?.round===2?'二审不同意':decision?.round===1?'一审不同意':'已撤回'):
         manual?'手改':decision?.round===2?'两审通过':'已同意';
-      bar.append(node('b','',name(k)+(figure?' · 插图':'')),node('span','md-origin md-'+kind,label));
+      const badge=node('span','md-origin md-'+kind,label);
+      badge.dataset.slot='badge';bar.dataset.slot='card-header';
+      bar.append(node('b','',name(k)+(figure?' · 插图':'')),badge);
       card.append(bar);clickable(item,name(k)+(figure?'的插图':'的内容修改'));
       if(figure?.title)card.append(node('h3','md-figure-title',figure.title));
       if(manual){
@@ -2245,7 +2251,7 @@ globalThis.StudioDetails = (() => {
         const target=edits.find(x=>x.id===id&&(!note.editSeq||x.manual?.editSeq===note.editSeq))||
           {id,k,figure,fromB:proposal?.start||0,manual:id.startsWith('manual-')};
         const card=node('article','md-change md-note');
-        card.dataset.kind='comments';card.dataset.parent=id;card.dataset.k=String(k);
+        card.dataset.slot='card';card.dataset.kind='comments';card.dataset.parent=id;card.dataset.k=String(k);
         if(note.seq!=null)card.dataset.seq=String(note.seq);
         const item={key,k,tab:'comments',card,at:target.at??target.fromB??0,priority:1,order:comments.length,target};
         const byline=node('div','md-byline');
@@ -2258,7 +2264,7 @@ globalThis.StudioDetails = (() => {
     let waitingSelection;
     function setSelections(items){
       selections=items.map((item,index)=>{
-        item.card.dataset.kind='comments';
+        item.card.dataset.slot='card';item.card.dataset.kind='comments';
         const result={...item,tab:'comments',priority:1,order:index,at:item.from??0};
         item.card.onscactivate=()=>activate(result);
         return result;
@@ -2540,15 +2546,22 @@ globalThis.StudioRemote=(()=>{
 ;
 'use strict';
 const $=id=>document.getElementById(id), $$=s=>[...document.querySelectorAll(s)];
+/* Lucide and Feather paths on a 24px grid. License notices in styles.css. */
 const paths={
+ type:'M4 7V5h16v2M12 5v14M9 19h6',
+ copy:'M9 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2ZM5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1',
+ refresh:'M3 12a9 9 0 0 1 9-9c2.5 0 4.9 1 6.7 2.8L21 8M21 3v5h-5m5 4a9 9 0 0 1-9 9 9.5 9.5 0 0 1-6.7-2.8L3 16m5 0H3v5',
+ files:'M15 2H9a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Zm0 0v6h6M3 8v12a2 2 0 0 0 2 2h10',
+ review:'M20 3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM15 3v18',
+ check:'M20 6 9 17l-5-5',
  undo:'M9 4L3 10l6 6M4 10h10a6 6 0 0 1 6 6v3',
  books:'M4 4v16m4-16v16m4-16v16m3-16 5 15',
  sidebar:'M4 3.5h16a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 19V5A1.5 1.5 0 0 1 4 3.5ZM9 4v16',
  columns:'M3 4h18v16H3zM12 4v16',diff:'M3 6h8m3 0h7m-4-3v6M3 12h9m-9 6h7m4 0h7',
- x:'M5 5l14 14M5 19 19 5',prev:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',down:'M5 9l7 7 7-7',
+ x:'M18 6 6 18M6 6l12 12',prev:'m15 18-6-6 6-6',next:'m9 18 6-6-6-6',down:'m6 9 6 6 6-6',
  folder:'M2 7V5a1 1 0 0 1 1-1h6l2 2h10a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7ZM2 9h20',
  file:'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h6',
- search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
+ search:'M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM21 21l-4.35-4.35',
  expand:'M3 9V4h5m8 0h5v5m0 6v5h-5M8 20H3v-5',shrink:'M8 4v5H3m18 0h-5V4m0 16v-5h5M3 15h5v5',
  download:'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',
  book:'M12 6q-4-3-10-1v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
@@ -2558,7 +2571,7 @@ const paths={
  unlink:'M14 8l3-3a3 3 0 0 1 4 4l-3 3M10 16l-3 3a3 3 0 0 1-4-4l3-3M3 3l18 18',
  checkCircle:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7.5 12l3 3 6-6',minus:'M5 12h14',plus:'M5 12h14M12 5v14'
 };
-const svg=n=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[n]+'"/></svg>';
+const svg=n=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[n]+'"/></svg>';
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 $$('[data-ico]').forEach(e=>e.innerHTML=svg(e.dataset.ico));
 const l=$('left'),r=$('right'),mobile=matchMedia('(max-width:680px)');
@@ -2579,17 +2592,70 @@ function count(c){
 }
 const pad=n=>(''+n).padStart(2,'0');
 function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3200)}
+const chapterNav=$('toc');
+let navBook,navCurrent;
+// Scroll only the chapter strip. The editor and the review list keep their
+// own scroll positions, including when the strip changes orientation.
+function revealChapter(button){
+ if(!button)return;
+ const clip=chapterNav.getBoundingClientRect(),item=button.getBoundingClientRect();
+ if(item.top<clip.top)chapterNav.scrollTop+=item.top-clip.top-4;
+ else if(item.bottom>clip.bottom)chapterNav.scrollTop+=item.bottom-clip.bottom+4;
+ if(item.left<clip.left)chapterNav.scrollLeft+=item.left-clip.left-4;
+ else if(item.right>clip.right)chapterNav.scrollLeft+=item.right-clip.right+4;
+}
+function chapterButton(c){
+ const button=document.createElement('button');
+ button.type='button';button.dataset.chapter=c.id;button.dataset.slot='sidebar-menu-button';
+ button.setAttribute('aria-controls','panes');
+ button.innerHTML='<small></small><span class="toc-name"></span><em data-slot="sidebar-menu-badge" aria-hidden="true"></em>';
+ button.firstElementChild.textContent=c.id;
+ button.querySelector('.toc-name').textContent=c.title;
+ button.onclick=async event=>{
+  if(c===ch)return;
+  const keyboard=event.detail===0;
+  const opened=await select(c);
+  if(opened&&keyboard&&document.activeElement===document.body&&c===ch){
+   button.focus({preventScroll:true});
+  }
+ };
+ return button;
+}
 function toc(){
- $('chapterCount').textContent=book.length+' 章';
- $('toc').replaceChildren();
- for(let i=1;i<=Number(book.at(-1).id);i++){
-  const c=book.find(e=>+e.id===i),e=document.createElement(c?'button':'div');
-  e.innerHTML='<small>'+pad(i)+'</small>'+(c?esc(c.title):'待补充');
-  if(c){e.setAttribute('aria-current',c===ch);e.onclick=()=>select(c);if(count(c))e.innerHTML+='<em>'+count(c)+'</em>';else if(c===ch)e.innerHTML+=svg('book')}
-  else e.className='missing';
-  $('toc').append(e)
+ if(navBook!==book){
+  navBook=book;navCurrent=null;
+  $('chapterCount').textContent=book.length+' 章';
+  chapterNav.replaceChildren(...book.map(chapterButton));
+ }
+ book.forEach((c,index)=>{
+  const button=chapterNav.children[index],badge=button.lastElementChild;
+  const total=count(c),active=c===ch;
+  if(active)button.setAttribute('aria-current','true');
+  else button.removeAttribute('aria-current');
+  button.tabIndex=active?0:-1;
+  badge.hidden=!total;badge.textContent=total||'';
+  const label='第 '+c.id+' 章 '+c.title+(total?'，涉及 '+total+' 段':'');
+  button.title=label;button.setAttribute('aria-label',label);
+ });
+ if(navCurrent!==ch){
+  navCurrent=ch;
+  revealChapter(chapterNav.querySelector('[aria-current]'));
  }
 }
+// Moving focus never loads a chapter. Enter / Space use the same activation
+// path as a click, including draft protection and authenticated sync.
+chapterNav.addEventListener('keydown',event=>{
+ if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
+ const items=[...chapterNav.children],at=items.indexOf(event.target);
+ if(at<0)return;
+ const index={ArrowLeft:at-1,ArrowUp:at-1,ArrowRight:at+1,ArrowDown:at+1,Home:0,End:items.length-1}[event.key];
+ if(!Number.isInteger(index))return;
+ event.preventDefault();
+ const next=items[Math.max(0,Math.min(items.length-1,index))];
+ next.focus({preventScroll:true});revealChapter(next);
+});
+window.addEventListener('resize',()=>revealChapter(chapterNav.contains(document.activeElement)?
+ document.activeElement:chapterNav.querySelector('[aria-current]')));
 function updateStats(){
  const total=count(ch),pending=StudioReview.pending(ch).length;
  $('copyChapter').title=pending?'仅复制已确认的正文，不含待审建议、插图和留言':'复制本章已确认的正文，不含插图和留言';
@@ -2709,14 +2775,15 @@ function locateFigure(k,id){
 }
 function canSwitchChapter(c){
  if(c!==ch&&selectionPanel?.hasDraft?.()){
-  drawer(false);toast('选区评论尚未提交，请先提交或取消。');
+  toast('选区评论尚未提交，请先提交或取消。');
+  document.querySelector('.sc-editor:not([hidden]) .sc-input')?.focus({preventScroll:true});
   return false
  }
  return true
 }
 function drawChapter(c,pos){
  if(ch)positions[ch.id+changes]=[l.scrollTop,r.scrollTop];
- ch=c;drawer(false);toc();
+ ch=c;toc();
  const idx=book.indexOf(c);
  $('crumb').innerHTML='<span>第 '+c.id+' 章</span>'+svg('next')+'<b>'+esc(c.title)+'</b>';
  document.title=c.title+' · 书稿协作';
@@ -2938,14 +3005,7 @@ $('copyChapter').onclick=async()=>{
 function filter(value){if(!ch)return;if(changes===value)return;const p=positions[ch.id+value]||[0,0];positions[ch.id+changes]=[l.scrollTop,r.scrollTop];changes=value;select(ch,p)}
 $('all').onclick=$('backAll').onclick=()=>filter(false);$('changes').onclick=()=>filter(true);
 $('prev').onclick=()=>select(book[book.indexOf(ch)-1]);$('next').onclick=()=>select(book[book.indexOf(ch)+1]);
-function drawer(open){
- document.body.classList.toggle('drawer',open);
- for(const button of [$('toggleAside'),$('crumb')])button.setAttribute('aria-expanded',open);
- if(open)$('toc').querySelector('[aria-current=true]')?.focus()
-}
-$('toggleAside').onclick=$('crumb').onclick=()=>drawer(true);
-$('scrim').onclick=$('closeAside').onclick=()=>{drawer(false);$('toggleAside').focus()};
-function focusMode(v){document.body.classList.toggle('focus-mode',v);$('focus').innerHTML=svg(v?'shrink':'expand');$('focus').title=v?'退出专注阅读':'专注阅读';align()}
+function focusMode(v){document.body.classList.toggle('focus-mode',v);$('focus').innerHTML=svg(v?'shrink':'expand');$('focus').setAttribute('aria-pressed',String(v));$('focus').title=v?'退出专注阅读':'专注阅读';align()}
 $('focus').onclick=()=>focusMode(!document.body.classList.contains('focus-mode'));
 function menus(keep){
  const open=keep==='type'&&$('typeMenu').hidden;
@@ -2980,7 +3040,7 @@ dialog.onclick=e=>{if(e.target===dialog&&!updatingLayout)dialog.close()};
 dialog.addEventListener('cancel',e=>{if(updatingLayout)e.preventDefault()});
 let updatingLayout=false;
 function search(){
- modal('搜索全书','<input id="query" placeholder="输入字词或章节名" type="search" autocomplete="off" aria-label="搜索全书"><div id="searchSummary"></div><div id="results"></div>');
+ modal('搜索全书','<input data-slot="input" id="query" placeholder="输入字词或章节名" type="search" autocomplete="off" aria-label="搜索全书"><div id="searchSummary"></div><div id="results"></div>');
  const field=$('query');field.focus();
  field.oninput=()=>{
   const q=field.value.trim(),out=$('results');out.replaceChildren();$('searchSummary').textContent='';if(!q)return;
@@ -2999,7 +3059,7 @@ $('search').onclick=search;
 document.addEventListener('keydown',e=>{
  if(dialog.open)return;
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();menus();search()}
- if(e.key==='Escape'){menus();if(document.body.classList.contains('drawer')){$('closeAside').click();return}if(document.body.classList.contains('focus-mode'))focusMode(false)}
+ if(e.key==='Escape'){menus();if(document.body.classList.contains('focus-mode'))focusMode(false)}
 });
 window.addEventListener('resize',()=>{if(mobile.matches)reading=document.body.classList.contains('show-right')?r:l;align()});
 

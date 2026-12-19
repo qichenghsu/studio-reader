@@ -4,6 +4,72 @@
   const auth=window.StudioAuth;
   const panes=['unlockForm','identities','createForm','loginForm'];
   let gate=null,chosen=null,people=[],cleanup=null,revision=0,working=false;
+  const account=$('studioAccount'),menu=$('accountMenu'),warning=$('leaveWarning');
+  let toolbarObserver;
+
+  // A single account trigger lives in the same-origin toolbar. Keep it in
+  // the parent while the workspace loads or displays an error.
+  function dockAccount(){
+    const frame=$('workspace').querySelector('iframe');
+    if(!frame)return;
+    function bind(){
+      if(!frame.isConnected||$('reader').hidden)return;
+      toolbarObserver?.disconnect();
+      const doc=frame.contentDocument;
+      const tools=doc?.querySelector('header .tools'),work=doc?.getElementById('workspace');
+      if(!tools||!work)return;
+      function place(){
+        if(work.hidden)$('reader').prepend(account);
+        else tools.append(account)
+      }
+      toolbarObserver=new MutationObserver(place);
+      toolbarObserver.observe(work,{attributes:true,attributeFilter:['hidden']});
+      place()
+    }
+    frame.addEventListener('load',bind);
+    bind()
+  }
+  function closeMenu(focus=true){
+    if(!menu.open)return;
+    if(menu.close)menu.close();else menu.removeAttribute('open');
+    account.setAttribute('aria-expanded','false');
+    if(focus)account.focus()
+  }
+  function openMenu(last=false){
+    if(account.disabled||$('reader').hidden||menu.open)return;
+    const bounds=account.getBoundingClientRect();
+    menu.style.top=Math.max(8,bounds.bottom+6)+'px';
+    menu.style.right=Math.max(8,Math.min(innerWidth-224,innerWidth-bounds.right))+'px';
+    account.setAttribute('aria-expanded','true');
+    if(menu.showModal)menu.showModal();else menu.setAttribute('open','');
+    $(last?'lockReader':'switchMember').focus()
+  }
+  account.onclick=()=>openMenu();
+  account.onkeydown=e=>{
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();openMenu(e.key==='ArrowUp')
+    }
+  };
+  menu.oncancel=e=>{e.preventDefault();closeMenu()};
+  menu.onclick=e=>{if(e.target===menu)closeMenu()};
+  menu.onkeydown=e=>{
+    if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();closeMenu();return}
+    if(['ArrowUp','ArrowDown','Home','End'].includes(e.key)){
+      e.preventDefault();
+      const first=e.key==='Home'||(e.key!=='End'&&document.activeElement===$('lockReader'));
+      $(first?'switchMember':'lockReader').focus()
+    }
+  };
+  function confirmDiscard(){
+    if(!warning.showModal)return window.confirm('有修改尚未同步。选择“确定”放弃这些修改并退出，选择“取消”返回校订台重试。');
+    return new Promise(resolve=>{
+      warning.returnValue='';
+      warning.addEventListener('close',()=>resolve(warning.returnValue==='discard'),{once:true});
+      warning.showModal()
+    })
+  }
+  $('stay').onclick=()=>warning.close();
+  $('discard').onclick=()=>warning.close('discard');
 
   function message(field,text){
     const status=$(field.getAttribute('aria-describedby'))||field.form?.querySelector('[role=status]');
@@ -30,8 +96,14 @@
     if(focus)$(focus).focus()
   }
   function clearWorkspace(){
+    toolbarObserver?.disconnect();toolbarObserver=null;
+    closeMenu(false);
+    if(warning.open)warning.close();
+    $('reader').prepend(account);
+    account.textContent='';account.removeAttribute('aria-label');account.removeAttribute('title');
     $('reader').hidden=true;
-    $('switchMember').disabled=$('lockReader').disabled=false;
+    account.disabled=$('switchMember').disabled=$('lockReader').disabled=false;
+    $('workspace').inert=false;
     const destroy=cleanup;cleanup=null;
     try{destroy?.()}catch{}
     $('workspace').replaceChildren();
@@ -56,8 +128,7 @@
   }
   function badge(person){
     const avatar=document.createElement('span'),name=document.createElement('span');
-    const i=people.findIndex(m=>m.id===person.id);
-    avatar.className='avatar tone-'+(Math.max(0,i)%4);
+    avatar.className='avatar';
     avatar.setAttribute('aria-hidden','true');
     avatar.textContent=Array.from(person.name)[0];
     name.className='name';name.textContent=person.name;
@@ -185,6 +256,9 @@
       if(turn!==revision)return;
       signedIn=true;
       $('signedIn').replaceChildren(...badge(session.user));
+      account.textContent=Array.from(session.user.name)[0];
+      account.title=session.user.name+'，展开账户菜单';
+      account.setAttribute('aria-label',account.title);
       $('gate').hidden=true;
       $('reader').hidden=false;
       resetFields();
@@ -193,6 +267,7 @@
       const dispose=await window.StudioWorkspace.mount($('workspace'),session);
       if(turn!==revision){dispose?.();return}
       cleanup=dispose;
+      dockAccount();
       busy(false)
     }catch(err){
       if(turn!==revision)return;
@@ -203,15 +278,20 @@
   };
   async function beforeLeaving(){
     if($('lockReader').disabled)return false;
+    closeMenu(false);
     if(!cleanup?.beforeLogout)return true;
     const turn=revision;
-    $('switchMember').disabled=$('lockReader').disabled=true;
+    account.disabled=$('switchMember').disabled=$('lockReader').disabled=true;
     $('workspace').inert=true;
     let saved=false;
     try{saved=await cleanup.beforeLogout()}catch{}
+    if(turn!==revision)return false;
+    if(!saved)saved=await confirmDiscard();
+    if(turn!==revision)return false;
     $('workspace').inert=false;
-    $('switchMember').disabled=$('lockReader').disabled=false;
-    return turn===revision&&(saved||window.confirm('有修改尚未同步。选择“确定”放弃这些修改并退出，选择“取消”返回校订台重试。'))
+    account.disabled=$('switchMember').disabled=$('lockReader').disabled=false;
+    if(!saved)account.focus();
+    return saved
   }
   $('switchMember').onclick=async()=>{
     if(!gate||$('reader').hidden)return;

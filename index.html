@@ -7,21 +7,21 @@
   <meta name="studio-api" content="https://dtlfizarticbntjrotcc.supabase.co/functions/v1/studio">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
-  <meta name="theme-color" content="#fcfcfb">
+  <meta name="theme-color" content="#ffffff">
   <title>校订 Studio</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./entry.css?v=2833d30fe55ddb7c">
+  <link rel="stylesheet" href="./entry.css?v=0c2f675480314772">
   <script defer src="./auth-client.js?v=ea4558c19efb301a"></script>
-  <script defer src="./workspace.js?v=59724e65cf5f21be"></script>
-  <script defer src="./entry.js?v=a3aeea41d9f565d5"></script>
+  <script defer src="./workspace.js?v=f8399a6af6377b55"></script>
+  <script defer src="./entry.js?v=c423db15992ac8ee"></script>
 </head>
 <body>
   <main id="gate">
-    <div class="panel">
-      <div class="mast">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14m4-16v16m4-14v14m4-15 5 15"/></svg>
-        校订 Studio
-      </div>
+    <div class="mast">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14m4-16v16m4-14v14m4-15 5 15"/></svg>
+      校订 Studio
+    </div>
+    <div class="panel" data-slot="card">
       <form id="unlockForm" method="post" novalidate>
         <h1>打开校订台</h1>
         <label for="pin">四位共享密码</label>
@@ -71,16 +71,29 @@
     </div>
   </main>
   <section id="reader" aria-label="协作校订台" hidden>
-    <div class="bar">
-      <span class="mast">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14m4-16v16m4-14v14m4-15 5 15"/></svg>
-        校订 Studio
-      </span>
-      <span id="signedIn"></span>
-      <button type="button" id="switchMember">切换身份</button>
-      <button type="button" id="lockReader">退出</button>
-    </div>
+    <button id="studioAccount" type="button" aria-haspopup="menu" aria-expanded="false"></button>
     <div id="workspace"></div>
+    <dialog id="accountMenu" aria-labelledby="signedIn" data-slot="dropdown-menu-content">
+      <div id="signedIn"></div>
+      <div role="menu" aria-label="账户操作">
+        <button type="button" id="switchMember" role="menuitem">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4m5 12H5l4 4"/></svg>
+          切换身份
+        </button>
+        <button type="button" id="lockReader" role="menuitem">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m0-8h11m-4-4 4 4-4 4"/></svg>
+          退出
+        </button>
+      </div>
+    </dialog>
+    <dialog id="leaveWarning" role="alertdialog" aria-labelledby="leaveTitle" aria-describedby="leaveMessage">
+      <h2 id="leaveTitle">还有修改没有同步</h2>
+      <p id="leaveMessage">现在退出会丢失未同步的修改。可以先返回校订台重试。</p>
+      <div class="actions">
+        <button id="stay" type="button" class="outlined" autofocus>返回校订台</button>
+        <button id="discard" type="button" class="destructive">放弃修改并退出</button>
+      </div>
+    </dialog>
   </section>
 </body>
 </html>
