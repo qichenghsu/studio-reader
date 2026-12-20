@@ -2296,8 +2296,39 @@ function discussionRound(note,events,root){
     (e.kind==='review'||e.kind==='comment')).map(recorded).filter(Boolean));
   return roles.size===1?[...roles][0]:0;
 }
+// Review tasks persist independently of message read receipts. Use the
+// directory snapshot even when the panel is filtered to a single card.
+function paintReviewWork(chapter,tab,toggle){
+  const work=directory?.work(chapter);
+  function mark(target,round){
+    target.querySelector(':scope > .review-dot')?.remove();
+    if(!round)return;
+    const dot=document.createElement('span');
+    dot.className='review-dot';
+    dot.dataset.round=String(round);
+    dot.title=round===1?'一轮待审核':'二轮待审核';
+    dot.setAttribute('role','img');dot.setAttribute('aria-label',dot.title);
+    target.append(dot);
+  }
+  const round=work?.counts[0]?1:work?.counts[1]?2:0;
+  mark(tab,round);mark(toggle,round);
+  for(const card of document.querySelectorAll('#detailPanel .md-change[data-id]')){
+    const id=card.dataset.id,badge=card.querySelector(':scope > .md-bar > .md-origin');
+    mark(card,work?.pending.get(id));
+    if(!badge)continue;
+    if(id.startsWith('manual-')&&badge.textContent==='手改 · 待审')badge.textContent='手改';
+    if(work?.feedback.has(id)){
+      badge.dataset.original??=badge.textContent;
+      badge.textContent='已反馈，需修改';
+    }else if(badge.dataset.original!=null){
+      badge.textContent=badge.dataset.original;
+      delete badge.dataset.original;
+    }
+  }
+}
 let stopUnread=()=>{};
 collaborationCards.updateUnread=(chapter,items,tab,toggle)=>{
+  paintReviewWork(chapter,tab,toggle);
   stopUnread();
   const viewer=remote.user.id,events=remote.events;
   const entries=[],targets=new Set([tab,toggle]);
@@ -3598,6 +3629,22 @@ globalThis.StudioCommentReview=(()=>{
    }
   }
   for(const id of blocked)result.delete(id);
+  // Only an explicit text replacement shares feedback with its figure.
+  // Require an eligible target and a comment newer than both revisions
+  // and both round transitions. Never propagate by paragraph proximity.
+  const direct=new Map([...result].map(([id,x])=>[id,x.commentSeq]));
+  function share(from,to){
+   const seq=direct.get(from),target=result.get(to);
+   if(seq==null||!target||result.get(from).round!==target.round||
+      seq<=target.revisionSeq||seq<=(target.commentSeq||0)||
+      (target.round===2&&seq<=(firstPass.get(to)??Infinity))||
+      intervals.some(x=>x.start<seq&&seq<x.end&&x.ids.includes(to)))return;
+   target.commentSeq=seq;
+  }
+  for(const {id,requiresFigure:f} of chapter.suggestions){
+   if(!f||!result.get(f)?.figure)continue;
+   share(id,f);share(f,id);
+  }
   return result
  }
  return Object.freeze({current,queue:(chapter,state)=>collect(chapter,state)})
@@ -3605,7 +3652,8 @@ globalThis.StudioCommentReview=(()=>{
 
 ;
 // Count review IDs, not changed rows, highlights, people or history events.
-function chapterCounts(c,state){
+function chapterCounts(c,state){return chapterWork(c,state).counts}
+function chapterWork(c,state){
  const items=new Map(),blocked=new Set(StudioReview.conflicts(c).map(x=>x.id));
  const figures=new Set((c.figures||[]).map(f=>f.id));
  for(const p of StudioReview.pending(c))items.set(p.id,p.round===2?1:0);
@@ -3615,13 +3663,14 @@ function chapterCounts(c,state){
   if(stage>=0&&stage<2)items.set(id,stage);
  }
  const comments=StudioCommentReview.queue(c,state);
- const counts=[0,0];
+ const counts=[0,0],pending=new Map(),feedback=new Set();
  for(const [id,stage] of items)if(!blocked.has(id)){
   const entry=comments.get(id);
-  const todo=stage<2&&entry?.round===stage+1&&entry.commentSeq!=null;
-  if(!todo)counts[stage]++;
+  const answered=entry?.round===stage+1&&entry.commentSeq!=null;
+  if(answered)feedback.add(id);
+  else {counts[stage]++;pending.set(id,stage+1)}
  }
- return counts
+ return {counts,pending,feedback}
 }
 
 function mountDirectory(chapters,session){
@@ -3735,8 +3784,12 @@ function mountDirectory(chapters,session){
    StudioReview.init(model,state.review)
   }
   item.version=state.version;
-  item.counts=chapterCounts(model,state);
+  item.work=chapterWork(model,state);
+  item.counts=item.work.counts;
   item.error=false;
+  // A focused editor can delay installation. Refresh only the markers,
+  // without replacing the focused card, its input or the chapter model.
+  if(current===c&&!installed)paintReviewWork(c,document.querySelector('#detailPanel .md-top h2'),$('detailToggle'));
   display()
  }
  async function refresh(c){
@@ -3764,7 +3817,7 @@ function mountDirectory(chapters,session){
   }
   if(!signal.aborted)timer=setTimeout(cycle,[...rows.values()].some(r=>r.error)?6000:3000)
  }
- return {selectChapter,receive,start:()=>cycle(true),dispose(){clearTimeout(timer);controller.abort()}}
+ return {selectChapter,receive,work:c=>rows.get(c)?.work,start:()=>cycle(true),dispose(){clearTimeout(timer);controller.abort()}}
 }
 
 ;

@@ -8,7 +8,7 @@ window.StudioWorkspace=(()=>{
     frame.title='书稿协作校订台';
     frame.allow='clipboard-write';
     frame.referrerPolicy='no-referrer';
-    frame.src='./workspace.html?v=1f6cd67e4db4952d';
+    frame.src='./workspace.html?v=e65de84a57c8a81d';
     let live=true;
     frame.onload=()=>{
       if(!live)return;
