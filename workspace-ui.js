@@ -2261,6 +2261,9 @@ const collaborationCards={
       preview:preview?.events===remote.events&&remote.dirty()?preview.before:null};
   },
   activeRole:()=>remote.role,
+  viewRound:()=>directory.round(),
+  onOtherRound:()=>toast('请切换到'+(directory.round()===1?'二轮':'一轮')+'审核查看这条内容。'),
+  reviewGroups,
   onComment:payload=>remote.post(payload),
   listComments:chapter=>StudioHistory.comments({chapter:chapter.id,events:remote.events}),
   reviewHistory:(chapter,item)=>StudioHistory.render({
@@ -2292,9 +2295,43 @@ function discussionRound(note,events,root){
   if(recorded(note))return recorded(note);
   if(root&&recorded(root))return recorded(root);
   // Selections used to omit round. Only use unambiguous historical evidence.
-  const roles=new Set(events.filter(e=>e.actor?.id===note.actor.id&&
+  const roles=new Set(events.filter(e=>e.actor?.id===note.actor?.id&&
     (e.kind==='review'||e.kind==='comment')).map(recorded).filter(Boolean));
   return roles.size===1?[...roles][0]:0;
+}
+// A viewing round never changes remote.role. Group roots, not individual
+// messages. Reading a reply only clears its ring, never moves the card.
+function reviewGroups(chapter,items,comments,decisions){
+ const round=directory.round(),work=directory.work(chapter);
+ const groups=new Map(),threads=new Set(),events=remote.events;
+ const roots=new Map();
+ for(const item of comments){
+  const root=item.parent||item;
+  if(item.note.seq)roots.set(item.note.seq,item);
+  if((discussionRound(item.note,events)||1)===round)threads.add(root);
+ }
+ for(const e of events){
+  const root=roots.get(e.replyTo?.seq);
+  if(root&&(discussionRound(e,events,root.note)||1)===round)threads.add(root.parent||root);
+ }
+ for(const item of items){
+  if(item.rejected)continue;
+  const {id,manual}=item;
+  const decision=decisions.get(id);
+  if(decision?.status==='rejected')continue;
+  const stage=item.round;
+  if(round===1&&(stage===2||decision?.status==='accepted')){
+   groups.set(item,'passed');
+  }else if(round===2&&decision?.status==='accepted'){
+   groups.set(item,'passed');
+  }else if(stage===round&&work?.feedback.has(id)){
+   groups.set(item,'feedback');
+  }else if(stage===round||threads.has(item)||
+           (manual&&(manual.stage==='second'?2:1)===round)){
+   groups.set(item,'all');
+  }
+ }
+ return groups;
 }
 // Review tasks persist independently of message read receipts. Use the
 // directory snapshot even when the panel is filtered to a single card.
@@ -2310,15 +2347,28 @@ function paintReviewWork(chapter,tab,toggle){
     dot.setAttribute('role','img');dot.setAttribute('aria-label',dot.title);
     target.append(dot);
   }
-  const round=work?.counts[0]?1:work?.counts[1]?2:0;
+  const selected=directory.round();
+  const round=work?.counts[selected-1]?selected:0;
   mark(tab,round);mark(toggle,round);
+  for(const slot of document.querySelectorAll('#right .figure-slot')){
+    const id=slot.dataset.figureId;
+    const pending=work?.pending.get(id);
+    if(pending===selected)slot.dataset.todoRound=String(selected);
+    else delete slot.dataset.todoRound;
+    const fig=chapter.figures?.find(f=>f.id===id);
+    if(!fig)continue;
+    if(work?.feedback.has(id)){
+      slot.querySelector('.figure-status').textContent='插图 · 已反馈，需修改';
+      slot.setAttribute('aria-label','审阅插图《'+fig.title+'》，已反馈，需修改');
+    }else setFigureStatus(slot,fig);
+  }
   for(const card of document.querySelectorAll('#detailPanel .md-change[data-id]')){
     const id=card.dataset.id,badge=card.querySelector(':scope > .md-bar > .md-origin');
     const header=card.querySelector(':scope > .md-byline');
-    if(header)mark(header,work?.pending.get(id));
+    if(header)mark(header,work?.pending.get(id)===selected?selected:0);
     if(!badge)continue;
     if(id.startsWith('manual-')&&badge.textContent==='手改 · 待审')badge.textContent='手改';
-    if(work?.feedback.has(id)){
+    if(work?.feedback.has(id)&&Number(card.dataset.round)===selected){
       badge.dataset.original??=badge.textContent;
       badge.textContent='已反馈，需修改';
     }else if(badge.dataset.original!=null){
@@ -2328,20 +2378,23 @@ function paintReviewWork(chapter,tab,toggle){
   }
 }
 let stopUnread=()=>{};
-collaborationCards.updateUnread=(chapter,items,tab,toggle)=>{
+collaborationCards.updateUnread=(chapter,items,tab,toggle,groupsByCard)=>{
   paintReviewWork(chapter,tab,toggle);
   stopUnread();
-  const viewer=remote.user.id,events=remote.events;
+  const viewer=remote.user.id,events=remote.events,selected=directory.round();
   const entries=[],targets=new Set([tab,toggle]);
   let stopped=false;
   function register(node,event,card,root){
     if(!node||!event?.actor?.id||event.actor.id===viewer||!Number.isSafeInteger(event.seq))return;
+    const choice=groupsByCard.get(card);
+    if(!choice||(discussionRound(event,events,root)||1)!==selected)return;
+    targets.add(choice);
     const byline=node.querySelector(':scope > .md-byline');
     const header=card.querySelector(':scope > .md-byline');
     const text=node.querySelector(':scope > .md-note-text,:scope > .sc-text');
     if(!byline||!header||!text)return;
     targets.add(byline);targets.add(header);
-    entries.push({event,text,byline,header,round:discussionRound(event,events,root)});
+    entries.push({event,text,byline,header,choice,round:selected});
   }
   const bySeq=new Map(events.map(e=>[e.seq,e]));
   for(const item of items){
@@ -2352,7 +2405,7 @@ collaborationCards.updateUnread=(chapter,items,tab,toggle)=>{
   function paint(){
     const groups=new Map();
     for(const e of entries)if(e.unread){
-      for(const target of [tab,toggle,e.byline,e.header]){
+      for(const target of [tab,toggle,e.choice,e.byline,e.header]){
         if(!groups.has(target))groups.set(target,new Set());
         groups.get(target).add(e.round);
       }
@@ -2541,7 +2594,7 @@ globalThis.StudioDetails = (() => {
     });
   }
   function mount({host,toggle,locate,locateFigure,onResize,onDecide,onDecideFigure,onComment,onSubmit,onUpdate,
-                  events=c=>c.edits||[],listComments,reviewHistory,activeRole,sharedColors,trackInput,updateUnread}) {
+                  events=c=>c.edits||[],listComments,reviewHistory,activeRole,sharedColors,trackInput,updateUnread,viewRound,reviewGroups,onOtherRound}) {
     const colorContext=(c,k)=>sharedColors?sharedColors(c,k):{events:events(c)};
     const journal=new Map();
     let draftStore;
@@ -2559,18 +2612,14 @@ globalThis.StudioDetails = (() => {
       choice.dataset.round=String(r);roles.append(choice);
     }
     const heading=node('h2','','审阅');
-    const hiddenSwitch=node('label','md-show-hidden'),showHidden=node('input');
-    showHidden.type='checkbox';showHidden.setAttribute('role','switch');
-    hiddenSwitch.append(showHidden,node('span','','显示已隐藏'));
-    showHidden.onchange=()=>{related=null;display()};
-    title.append(heading,caption,roles,...(activeRole?[hiddenSwitch]:[]),close);
+    title.append(heading,caption,roles,close);
     const tabs=node('div','md-tabs'),issues=node('details','md-conflicts');
     tabs.dataset.slot='tabs-list';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','审阅类型');
     // A card has exactly one DOM node. Moving it between filters preserves
     // comment drafts, expanded details and the identity of each posted note.
     const scroll=node('div','md-scroll'),cards=node('div','md-list'),empty=node('p','md-empty');
     scroll.setAttribute('role','tabpanel');scroll.append(issues,cards,empty);
-    const views={},labels={all:'全部',content:'内容修改',figures:'插图',comments:'评论'};
+    const views={},labels=activeRole?{all:'新评论与待审',feedback:'需修改',passed:'进入二轮'}:{all:'全部',content:'内容修改',figures:'插图',comments:'评论'};
     const keys=Object.keys(labels);
     for(const [i,key] of keys.entries()){
       const choice=button('md-tab',labels[key],labels[key],()=>setTab(key));
@@ -2588,11 +2637,11 @@ globalThis.StudioDetails = (() => {
     const submit=button('md-submit','提交修改意见','提交修改意见',submitFeedback);
     footer.append(status,submit);
     if(activeRole){
-      scroll.setAttribute('role','region');scroll.setAttribute('aria-label','审阅列表');
-      heading.title='显示本章全部可见审阅';
+      tabs.classList.add('md-status-tabs');
+      heading.title='取消正文定位筛选';
       heading.onclick=clearFilter;
     }
-    host.replaceChildren(title,...(activeRole?[]:[tabs]),scroll,...(onSubmit?[footer]:[]));
+    host.replaceChildren(title,tabs,scroll,...(onSubmit?[footer]:[]));
     function layout() {
       const small=window.innerWidth<955, open=!small||mobileOpen;
       const resize=narrow!==small||host.hidden===open;
@@ -2620,16 +2669,16 @@ globalThis.StudioDetails = (() => {
     function clearFilter(){
       if(!related)return;
       related=null;
-      views.all.selected=null;
+      views[tab].selected=null;
       display();
-      scroll.scrollTop=views.all.offset;
+      scroll.scrollTop=views[tab].offset;
     }
     host.addEventListener('click',event=>{
       if(event.defaultPrevented||event.detail>1||document.getSelection()?.isCollapsed===false)return;
       if([host,scroll,cards,empty,title,tabs,footer,roles].includes(event.target))clearFilter();
     });
     function setTab(key,keepFilter=false) {
-      if(activeRole)key='all';
+      if(activeRole&&key==='comments')key='all';
       if(!Object.hasOwn(views,key))return;
       if(!keepFilter)clearFilter();
       if(!activeRole&&key!=='comments')waitingSelection=null;
@@ -2637,7 +2686,7 @@ globalThis.StudioDetails = (() => {
       if(changed){finishComment();views[tab].offset=scroll.scrollTop}
       tab=key;
       scroll.id='md-'+tab;
-      if(!activeRole)scroll.setAttribute('aria-labelledby',views[tab].choice.id);
+      scroll.setAttribute('aria-labelledby',views[tab].choice.id);
       for(const [id,v] of Object.entries(views)){
         v.choice.dataset.state=id===tab?'active':'inactive';
         v.choice.setAttribute('aria-selected',String(id===tab));
@@ -2672,12 +2721,31 @@ globalThis.StudioDetails = (() => {
       }
     }
     const compare=(a,b)=>a.k-b.k||a.at-b.at||a.priority-b.priority||a.order-b.order;
+    let groups=new Map();
     function display(){
-      if(chapter&&!building)StudioSelection.annotate(chapter,analyses,comments,selections);
-      const roots=activeRole?[...new Set(comments.map(n=>n.parent))]:comments;
-      current=[...new Set([...edits,...roots,...selections])].filter(item=>
+      const notes=activeRole?comments.filter(n=>!n.parent?.rejected):comments;
+      if(chapter&&!building)StudioSelection.annotate(chapter,analyses,notes,selections);
+      const roots=activeRole?notes.map(n=>n.parent):notes;
+      const items=[...new Set([...edits,...roots,...selections])];
+      const groupTabs=new Map();
+      if(activeRole&&chapter){
+        groups=reviewGroups(chapter,items,[...notes,...selections],decisions);
+        labels.passed=viewRound()===1?'进入二轮':'已通过';
+        const counts={all:0,feedback:0,passed:0};
+        for(const [item,key] of groups){
+          counts[key]++;
+          groupTabs.set(item.card,views[key].choice);
+          const actions=item.card.querySelector(':scope > .md-actions');
+          if(actions)actions.hidden=item.round!==viewRound();
+        }
+        for(const [key,{choice}] of Object.entries(views)){
+          choice.replaceChildren(node('span','',labels[key]),node('span','md-count',String(counts[key])));
+          choice.setAttribute('aria-label',labels[key]+' '+counts[key]);
+          choice.title=labels[key]+' '+counts[key];
+        }
+        current=items.filter(item=>groups.get(item)===tab);
+      }else current=items.filter(item=>
         tab==='all'||item.tab===tab||(tab==='comments'&&roots.includes(item)));
-      if(activeRole&&!showHidden.checked)current=current.filter(item=>!item.rejected);
       if(related){
         const matches=current.filter(item=>related.has(item.key)||related.has(item.target?.key));
         if(matches.length)current=matches;
@@ -2694,14 +2762,18 @@ globalThis.StudioDetails = (() => {
       }
       issues.hidden=!!related||!['all','content'].includes(tab)||!issues.childElementCount;
       empty.hidden=!!current.length||!issues.hidden;
-      empty.textContent={all:'本章暂无审阅记录',content:'本章暂无内容修改',figures:'本章暂无插图建议',comments:'本章暂无评论'}[tab];
+      empty.textContent=activeRole?'本章暂无'+labels[tab]:{all:'本章暂无审阅记录',content:'本章暂无内容修改',figures:'本章暂无插图建议',comments:'本章暂无评论'}[tab];
       activate(current.find(item=>item.key===views[tab].selected));
       showRoles();
-      if(chapter&&!building)updateUnread?.(chapter,[...comments,...selections],heading,toggle);
+      if(chapter&&!building)updateUnread?.(chapter,[...notes,...selections],heading,toggle,groupTabs);
     }
     function reveal(item,center=true){
       setOpen(true);
-      if(tab!=='all'&&tab!==item.tab)setTab(item.tab);
+      if(activeRole){
+        const key=groups.get(item);
+        if(!key){onOtherRound?.();return}
+        if(key!==tab)setTab(key);
+      }else if(tab!=='all'&&tab!==item.tab)setTab(item.tab);
       activate(item);
       if(!center)return;
       const area=scroll.getBoundingClientRect(),target=item.card.getBoundingClientRect();
@@ -2709,10 +2781,19 @@ globalThis.StudioDetails = (() => {
     }
     function filterCards(keys){
       if(!keys.size){clearFilter();return}
-      if(!related&&tab==='all')views.all.offset=scroll.scrollTop;
+      let dest='all';
+      if(activeRole){
+        const matches=[...groups].filter(([item])=>keys.has(item.key)||keys.has(item.target?.key));
+        if(!matches.length){
+          if([...edits,...selections].some(item=>keys.has(item.key)&&!item.rejected))onOtherRound?.();
+          clearFilter();return;
+        }
+        dest=matches.some(([,key])=>key===tab)?tab:matches[0][1];
+      }
+      if(!related)views[tab].offset=scroll.scrollTop;
       related=keys;
       setOpen(true);
-      setTab('all',true);
+      setTab(dest,true);
       activate(current[0]);
       scroll.scrollTop=0;
     }
@@ -2737,6 +2818,10 @@ globalThis.StudioDetails = (() => {
     }
     function selectFigure(k,id,compose=false){
       const item=edits.find(item=>item.k===k&&item.figure&&item.id===id);
+      if(activeRole&&!groups.has(item)){
+        if(item&&!item.rejected)onOtherRound?.();
+        return false;
+      }
       if(item){
         filterCards(new Set([item.key]));
         if(compose)item.card.querySelector(':scope > .md-compose .md-comment')?.focus();
@@ -2854,7 +2939,7 @@ globalThis.StudioDetails = (() => {
       for(const accept of activeRole&&stage===1?[true,false,'discuss']:[true,false]){
         const text=accept==='discuss'?'待讨论':accept?'同意':'不同意';
         actions.append(button(accept==='discuss'?'md-discuss':accept?'md-accept':'md-reject',text,reviewers[stage]+'，'+text+name(k)+'的建议',event=>{
-          if(event?.detail>1||round!==stage||!current.includes(item))return;
+          if(event?.detail>1||round!==stage||(viewRound&&viewRound()!==stage)||!current.includes(item))return;
           finishComment();
           // A review and the comment typed directly below it travel together.
           const warn=message=>{
@@ -3098,6 +3183,7 @@ globalThis.StudioDetails = (() => {
       const changed=chapter!==c,all=changed||!Number.isInteger(k);
       building=true;chapter=c;analyses=source;
       if(changed){
+        if(activeRole)tab='all';
         related=null;waitingSelection=null;edits=[];selections=[];comments=[];active=null;issues.open=false;
         summaries.clear();scroll.scrollTop=0;
         for(const view of Object.values(views)){view.selected=null;view.offset=0}
@@ -3148,7 +3234,12 @@ globalThis.StudioDetails = (() => {
       refreshComments();onUpdate?.();building=false;
       setTab(tab,true);layout();revealNewSelection();
     }
-    return {update,setOpen,colorContext,trackInput,useDraftStore:store=>{draftStore=store},selectBody,selectFigure,clearFilter,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
+    function changeReviewRound(){
+      related=null;
+      for(const view of Object.values(views)){view.selected=null;view.offset=0}
+      setTab('all',true);scroll.scrollTop=0;
+    }
+    return {update,setOpen,changeReviewRound,colorContext,trackInput,useDraftStore:store=>{draftStore=store},selectBody,selectFigure,clearFilter,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
       setSelections,showSelection,hasDrafts:()=>[...journal.values()].some(drafts=>[...drafts.values()].some(s=>s.trim()))};
   }
   return {mount,proposalNote,byline,commentKeys};
@@ -3681,24 +3772,43 @@ function mountDirectory(chapters,session){
  const rows=new Map(),table=document.createElement('table');
  table.setAttribute('aria-label','各章审阅进度');
  table.setAttribute('aria-describedby','statsRule');
- table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col">一轮待审核</th><th scope="col">二轮待审核</th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td><td></td></tr></tfoot>';
+ table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col"><select id="reviewRound" aria-label="查看审核轮次"><option value="1">一轮审核</option><option value="2">二轮审核</option></select></th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td></tr></tfoot>';
  const total=table.tFoot.rows[0],body=table.tBodies[0];
  const rule=document.createElement('div');
  rule.id='statsRule';
- rule.innerHTML='先审红点，再审蓝点。待讨论计入二轮。已留言待修改的项目不计入待审核。';
+ rule.textContent='数字只统计当前轮次待审核的项目。已反馈需修改的项目不计入。';
+ const select=table.querySelector('select'),slot=select.parentElement;
+ const phone=matchMedia('(max-width:899px)');
+ let round=1;
+ function placeSelect(){
+  if(phone.matches&&!nav.classList.contains('stats-open'))toggle.after(select);
+  else slot.append(select);
+ }
+ phone.addEventListener('change',placeSelect,{signal});
+ select.onkeydown=e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+  const next={ArrowUp:'1',ArrowDown:'2',Home:'1',End:'2'}[e.key];
+  if(!next)return;
+  e.preventDefault();
+  if(select.value!==next){select.value=next;select.dispatchEvent(new Event('change',{bubbles:true}))}
+ };
+ select.onchange=()=>{
+  round=Number(select.value);
+  display();
+  detailPanel.changeReviewRound();
+ };
  function put(tr,values){
-  for(let i=0;i<labels.length;i++){
-   const text=values?(values[i]?String(values[i]):''):'—';
-   const cell=tr.cells[i+1];
-   cell.setAttribute('aria-label',labels[i]+(values?' '+values[i]:'读取中'));
-   if(cell.textContent===text)continue;
-   if(!text){cell.replaceChildren();continue}
-   const count=document.createElement('span');
-   count.className=values?.[i]?'todo-count':'todo-empty';
-   count.textContent=text;cell.replaceChildren(count);
-  }
+  const cell=tr.cells[1],value=values?.[round-1];
+  const text=values?(value?String(value):''):'—';
+  cell.setAttribute('aria-label',labels[round-1]+(values?' '+value:'读取中'));
+  if(cell.textContent===text)return;
+  if(!text){cell.replaceChildren();return}
+  const count=document.createElement('span');
+  count.className=value?'todo-count':'todo-empty';
+  count.textContent=text;cell.replaceChildren(count);
  }
  function display(){
+  table.dataset.round=select.dataset.round=String(round);
   const sums=[0,0];
   let failed=0,loaded=0;
   for(const [c,item] of rows){
@@ -3708,7 +3818,7 @@ function mountDirectory(chapters,session){
     loaded++;
     counts.forEach((n,i)=>sums[i]+=n);
    }else if(error)failed++;
-   const summary=counts?labels.map((s,i)=>s+' '+counts[i]).join('，'):error?'读取失败，将自动重试':'读取中';
+   const summary=counts?labels[round-1]+' '+counts[round-1]:error?'读取失败，将自动重试':'读取中';
    const label='第 '+c.id+' 章 '+c.title+'，'+summary;
    if(button.title!==label){
     button.title=label;
@@ -3722,6 +3832,7 @@ function mountDirectory(chapters,session){
  }
  function expand(open){
   nav.classList.toggle('stats-open',open);
+  placeSelect();
   toggle.setAttribute('aria-expanded',String(open));
   toggle.textContent=open?'收起':'统计';
   if(open)nav.querySelector('[aria-current]')?.focus({preventScroll:true});
@@ -3742,7 +3853,7 @@ function mountDirectory(chapters,session){
  compact.addEventListener('change',()=>expand(false),{signal});
  for(const c of chapters){
   const tr=body.insertRow(),button=chapterButton(c);
-  tr.innerHTML='<th scope="row"></th><td></td><td></td>';
+  tr.innerHTML='<th scope="row"></th><td></td>';
   button.querySelector('em').remove();
   tr.cells[0].append(button);
   tr.onclick=e=>{
@@ -3751,7 +3862,7 @@ function mountDirectory(chapters,session){
   };
   rows.set(c,{tr,button})
  }
- nav.replaceChildren(table,rule);
+ nav.replaceChildren(table,rule);placeSelect();
  $('chapterCount').textContent=chapters.length+' 章';
  display();
  let current=null,timer;
@@ -3818,7 +3929,7 @@ function mountDirectory(chapters,session){
   }
   if(!signal.aborted)timer=setTimeout(cycle,[...rows.values()].some(r=>r.error)?6000:3000)
  }
- return {selectChapter,receive,work:c=>rows.get(c)?.work,start:()=>cycle(true),dispose(){clearTimeout(timer);controller.abort()}}
+ return {selectChapter,receive,round:()=>round,work:c=>rows.get(c)?.work,start:()=>cycle(true),dispose(){clearTimeout(timer);controller.abort();select.remove()}}
 }
 
 ;

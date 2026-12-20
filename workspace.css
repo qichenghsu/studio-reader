@@ -886,8 +886,15 @@ dialog.wide .static-art{min-width:680px}
 #toc table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
 #toc :is(td,th){padding:0;font-weight:500;text-align:center;font-size:13px}
 #toc tr>:first-child{text-align:left}
-#toc tr>:nth-child(2){--dot:#c53239;width:auto}
-#toc tr>:nth-child(3){--dot:#2463b6;width:auto}
+#toc table,#reviewRound{--dot:#c53239}
+#toc table[data-round="2"],#reviewRound[data-round="2"]{--dot:#2463b6}
+#reviewRound{color:var(--dot);background:transparent;border:1px solid var(--line);border-radius:6px;
+ appearance:auto;font:600 13px var(--ui);padding:4px 3px;cursor:pointer;flex:none}
+#reviewRound:focus-visible{outline:2px solid var(--dot);outline-offset:1px}
+#reviewRound option{color:var(--ink);background:var(--background)}
+#toc tr>:first-child{flex:1}
+#toc tr td{width:82px}
+#toc thead th:not(:first-child){margin-left:auto}
 #toc .todo-count{display:inline-grid;place-items:center;box-sizing:border-box;min-width:15px;height:15px;padding:0 4px;border-radius:10px;font:600 10.5px/15px var(--ui);font-variant-numeric:tabular-nums;color:white;background:var(--dot)}
 #toc table,#toc :is(thead,tbody,tfoot){display:block}
 #toc tr{display:flex;align-items:center}
@@ -932,7 +939,8 @@ dialog.wide .static-art{min-width:680px}
 @media(min-width:900px) and (max-width:1151px){
  #toc:not(.stats-open) tr{flex-wrap:wrap;justify-content:center;padding-bottom:3px}
  #toc:not(.stats-open) tr th{width:100%}
- #toc:not(.stats-open) tr td{margin:0 1px;transform:none}
+ #toc:not(.stats-open) tr td{margin:0 1px;transform:none;width:auto}
+ #toc:not(.stats-open) tr>:first-child{flex:auto}
  #toc:not(.stats-open) .todo-count{padding-inline:2px}
  #aside #toc:not(.stats-open) button{justify-content:center;padding-inline:0}
 }
@@ -960,26 +968,36 @@ dialog.wide .static-art{min-width:680px}
 #detailToggle .unread-dots{display:inline-flex;position:absolute;right:1px;top:1px;gap:2px}
 #detailToggle .unread-dot{display:block;box-shadow:0 0 0 1px white}
 
-/* One shared review list. Rejected items remain available with their threads. */
+/* Only the selected round can show a task marker, including in the text pane. */
+#right .figure-slot:not([data-todo-round]) .figure-status::before{content:none}
+#right .figure-slot[data-todo-round="1"] .figure-status::before{background:#ce2737}
+#right .figure-slot[data-todo-round="2"] .figure-status::before{background:#2264bb}
+
 #detailPanel .md-top{gap:6px;padding-inline:12px;flex-wrap:wrap}
 #detailPanel .md-top h2{display:flex;align-items:center;cursor:pointer}
 #detailPanel .md-caption{display:none}
 #detailPanel .md-rounds{margin-left:0;font-size:11px;padding:2px 5px}
-#detailPanel .md-show-hidden{display:inline-flex;gap:5px;align-items:center;margin-left:auto;color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap;min-height:32px}
-#detailPanel .md-show-hidden input{appearance:none;margin:0;width:24px;height:14px;border-radius:8px;background:#b5b5b5;padding:2px;border:0;cursor:pointer}
-#detailPanel .md-show-hidden input:before{display:block;content:"";width:10px;height:10px;border-radius:50%;background:white}
-#detailPanel .md-show-hidden input:checked{background:#4b596b}
-#detailPanel .md-show-hidden input:checked:before{transform:translateX(10px)}
-#detailPanel .md-show-hidden input:focus-visible{outline:2px solid #2463b6;outline-offset:2px}
+#detailPanel .md-close{margin-left:auto}
+#detailPanel .md-status-tabs{
+ display:grid;grid-template-columns:1.35fr 1fr 1fr;height:auto;gap:2px;
+ margin:0 9px 9px;padding:3px;align-self:stretch
+}
+#detailPanel .md-status-tabs .md-tab{
+ position:relative;flex-direction:column;gap:1px;height:auto;padding:4px 0;line-height:18px;
+ font-size:12px;white-space:nowrap
+}
+#detailPanel .md-count{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+#detailPanel .md-tab>.unread-dots{position:absolute;bottom:10px;right:6px}
+#detailPanel .md-actions[hidden]{display:none}
 #detailPanel .md-actions button{padding-inline:6px;white-space:nowrap}
 #detailPanel .md-discuss,#detailPanel .sh-discuss .sh-action{color:#215994}
 #detailPanel .md-action-warning{font-size:13px;color:#a12b25;margin:0}
 body.details-narrow #detailPanel .md-top{grid-area:1/1/2/-1}
 body.details-narrow #detailPanel .md-top h2{display:flex}
-body.details-narrow #detailPanel .md-scroll{grid-area:2/1/3/-1}
-@media(max-width:560px){
- body.details-narrow #detailPanel{grid-template-rows:auto minmax(0,1fr)}
-}
+body.details-narrow #detailPanel{grid-template-rows:auto auto minmax(0,1fr)}
+body.details-narrow #detailPanel .md-status-tabs{grid-area:2/1/3/-1;margin:0 8px 6px}
+body.details-narrow #detailPanel .md-scroll{grid-area:3/1/4/-1}
+
 
 .join-reading{position:relative;max-width:calc(var(--measure) + var(--gutter) * 2);margin:auto;padding:10px var(--gutter) 10px calc(var(--gutter) + 11px);font:400 var(--size)/var(--space) var(--reading);text-align:justify;line-break:strict}
 .join-reading>.row,.join-reading .line,.join-reading .passage,.join-reading .le-mirror{display:inline;padding:0;margin:0;position:static;box-shadow:none!important}
