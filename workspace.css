@@ -964,10 +964,15 @@ dialog.wide .static-art{min-width:680px}
 #detailToggle .unread-dots{display:inline-flex;position:absolute;right:1px;top:1px;gap:2px}
 #detailToggle .unread-dot{display:block;box-shadow:0 0 0 1px white}
 
-/* Only the selected round can show a task marker, including in the text pane. */
-#right .figure-slot:not([data-todo-round]) .figure-status::before{content:none}
-#right .figure-slot[data-todo-round="1"] .figure-status::before{background:#ce2737}
-#right .figure-slot[data-todo-round="2"] .figure-status::before{background:#2264bb}
+/* Text already has inline underlines. Size the stage edge to the actual
+   drawing, never the figure lead, paired paragraph or expansion controls. */
+.pane .row.changed[data-stage],.pane .row.found{box-shadow:none}
+#right .figure-controls{display:none}
+#right .figure-slot>.book-figure{position:relative}
+#right .figure-slot>.book-figure::before{
+ content:"";position:absolute;pointer-events:none;left:-9px;inset-block:0;
+ width:2px;background:var(--stage-edge);border-radius:1px
+}
 
 #detailPanel .md-top{gap:6px;padding-inline:12px;flex-wrap:wrap}
 #detailPanel .md-top h2{display:flex;align-items:center;cursor:pointer}
@@ -1054,3 +1059,15 @@ body.details-narrow #detailPanel .md-scroll{grid-area:3/1/4/-1}
 .figure-expand{display:block;margin:5px 0 0 auto;font:13px/2 var(--ui);color:var(--focus)}
 .figure-expand:hover{background:var(--hover)}
 .figure-slot>.figure-lead{margin:0 0 8px;font:400 var(--size)/var(--space) var(--reading);text-indent:2em;color:var(--ink)}
+#refreshBook{flex:none;min-width:52px;min-height:34px;padding:0 5px;font-size:13px;color:var(--ink);border:1px solid var(--line)}
+#refreshBook[aria-busy=true]{color:var(--muted);cursor:progress;background:var(--secondary)}
+#detailPanel .md-response[data-editor-reply]{margin-left:10px;border-left-color:var(--ring)}
+@container reader (max-width:390px){
+ #refreshBook{min-width:36px;padding-inline:2px}
+ .modes button{padding-inline:3px}
+}
+@container reader (max-width:350px){
+ header{padding-inline:2px}
+ .modes button{font-size:12px;gap:2px}
+ .tools .icon,#detailToggle{width:29px}
+}

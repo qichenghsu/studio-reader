@@ -2187,6 +2187,7 @@ globalThis.StudioSelection=(()=>{
    listen(document,'keyup',e=>{if(e.key!=='Escape'&&!editor.contains(e.target))schedule()});
    listen(document,'input',e=>{if(e.target.matches?.('.le-input')&&editor.hidden)clear()},true);
    listen(document,'pointerdown',e=>{
+     if(dock&&e.target.closest?.('#refreshBook'))return;
      if(trigger.contains(e.target)||editor.contains(e.target))return;
      if(!editor.hidden){
        if(!field.value.trim()&&!pending)clear();
@@ -2245,8 +2246,31 @@ globalThis.StudioSelection=(()=>{
    listen(window,'resize',resize);
    if(window.visualViewport)listen(window.visualViewport,'resize',resize);
    update();
+   function rememberSelection(next){
+     if(pending||drag||composing)return null;
+     const pos=selected||fromDocument(current);
+     const fig=figure&&next.figures.find(f=>f.id===figure.id&&f.k===figure.k);
+     if(figure&&(!fig||['inactive','rejected'].includes(StudioReview.figureStatus(next,fig.id))))return null;
+     if(pos&&excerpt(next,pos)!==pos.quote)return null;
+     const native=pos&&!custom&&editor.hidden&&!document.getSelection()?.isCollapsed;
+     return ()=>{
+       if(fig){figure=fig;positionImage()}
+       if(!editor.hidden){refreshTarget();return}
+       if(!pos)return;
+       dock.revealQuote(pos);
+       const a=passage(pos.side,pos.k),b=passage(pos.side,pos.endK);
+       if(!a||!b)return;
+       if(native){
+         const range=mirrorRange(a,pos.start,pos.start),end=mirrorRange(b,pos.end,pos.end);
+         range.setEnd(end.endContainer,end.endOffset);
+         const s=document.getSelection();s.removeAllRanges();s.addRange(range);
+       }
+       if(custom){clearMarks();marks=paint(pos)}
+       finish(pos,custom);
+     }
+   }
    function hasDraft(){return !disposed&&!editor.hidden&&(pending||!!field.value.trim())}
-   return {update,hasDraft,pickFigure,focusDraft,selecting:()=>composing||custom||!editor.hidden,dispose(){disposed=true;listeners.abort();clear();cards.clear();trigger.remove();editor.remove()}};
+   return {update,hasDraft,rememberSelection,pickFigure,focusDraft,selecting:()=>composing||custom||!editor.hidden,dispose(){disposed=true;listeners.abort();clear();cards.clear();trigger.remove();editor.remove()}};
  }
  return Object.freeze({mount,context,resolve,annotate});
 })();
@@ -2304,11 +2328,28 @@ globalThis.StudioHistory=(()=>{
   }
   // Posted messages are independent events. Only the earlier autosaving
   // composer replaced the same person's draft (including clearing it).
+  function editorTarget(event,bySeq){
+    const {actor,replyTo:ref,inReplyToSeq:seq}=event;
+    if(actor?.id!=='assistant:codex'||actor.type!=='assistant'||actor.name!=='Codex'||
+       event.round!==0||event.posted!==true||!ref||!Number.isSafeInteger(ref.seq))return;
+    const root=bySeq.get(ref.seq);
+    if(!root||root.replyTo||root.kind!==ref.kind||root.seq>=event.seq||
+       root.k!==event.k||root.editSeq!==event.editSeq||!root.text?.trim()||
+       !(root.kind==='selection'?event.id==='selection-'+root.seq:
+        root.kind==='comment'&&root.posted===true&&event.id===root.id))return;
+    if(seq===undefined)return root;
+    const target=bySeq.get(seq);
+    if(Number.isSafeInteger(seq)&&root.seq<seq&&seq<event.seq&&target?.kind==='comment'&&
+       target.posted===true&&target.id===event.id&&target.k===event.k&&target.editSeq===event.editSeq&&
+       target.replyTo?.seq===root.seq&&target.replyTo.kind===root.kind&&
+       target.actor?.id!=='assistant:codex'&&target.text?.trim())return target;
+  }
   function comments({chapter,events}){
     const seen=new Set(),drafts=new Map(),posted=[];
     const order=(a,b)=>(a.seq??a.version??0)-(b.seq??b.version??0);
     const rows=(events||[]).filter(e=>e?.kind==='comment'&&typeof e.text==='string'&&
       (e.chapter==null||e.chapter===chapter)).sort(order);
+    const bySeq=new Map((events||[]).filter(e=>e.chapter==null||e.chapter===chapter).map(e=>[e.seq,e]));
     for(const event of rows){
       const seq=event.seq??event.version;
       if(seq!=null){
@@ -2317,6 +2358,12 @@ globalThis.StudioHistory=(()=>{
       }
       const actor={id:event.actor?.id,name:nameOf(event)};
       const note={...event,actor,seq};
+      delete note.editorTarget;
+      const target=editorTarget(event,bySeq);
+      if(target){
+        actor.name='Codex';
+        note.editorTarget={seq:target.seq,author:nameOf(target)};
+      }
       if(event.posted===true){
         if(note.text.trim())posted.push(note);
         continue;
@@ -2462,6 +2509,10 @@ function discussionRound(note,events,root){
     return e?.actor?.role==='first'?1:e?.actor?.role==='second'?2:0;
   }
   if(recorded(note))return recorded(note);
+  if(note.actor?.id==='assistant:codex'&&note.round===0&&note.inReplyToSeq){
+    const target=events.find(e=>e.seq===note.inReplyToSeq);
+    if(target?.replyTo?.seq===root?.seq&&target.id===note.id&&recorded(target))return recorded(target);
+  }
   if(root&&recorded(root))return recorded(root);
   // Selections used to omit round. Only use unambiguous historical evidence.
   const roles=new Set(events.filter(e=>e.actor?.id===note.actor?.id&&
@@ -2530,6 +2581,10 @@ function paintReviewWork(chapter,tab,toggle){
       slot.querySelector('.figure-status').textContent='插图 · 已反馈，需修改';
       slot.setAttribute('aria-label','审阅插图《'+fig.title+'》，已反馈，需修改');
     }else setFigureStatus(slot,fig);
+    const status=slot.dataset.status;
+    slot.dataset.stage=status==='accepted'?'second':['firstAccepted','discussion'].includes(status)?'first':'pending';
+    const image=slot.querySelector(':scope > .book-figure');
+    if(image)image.setAttribute('aria-label',slot.getAttribute('aria-label')+'，定位审阅卡并显示评论按钮');
   }
   for(const card of document.querySelectorAll('#detailPanel .md-change[data-id]')){
     const id=card.dataset.id,badge=card.querySelector(':scope > .md-bar > .md-origin');
@@ -2805,7 +2860,7 @@ globalThis.StudioDetails = (() => {
   function mount({host,toggle,locate,locateFigure,onResize,onDecide,onDecideFigure,onComment,onSubmit,onUpdate,
                   events=c=>c.edits||[],listComments,reviewHistory,activeRole,sharedColors,trackInput,updateUnread,viewRound,reviewGroups,onOtherRound}) {
     const colorContext=(c,k)=>sharedColors?sharedColors(c,k):{events:events(c)};
-    const journal=new Map();
+    const journal=new Map(),inputKeys=new WeakMap();
     let draftStore;
     const author=note=>note.actor?.name||(activeRole?'未署名':'本机');
     let chapter,analyses,round=1,tab='all',mobileOpen=false,narrow,building=false;
@@ -3097,6 +3152,7 @@ globalThis.StudioDetails = (() => {
       const form=node('form','md-compose');
       form.dataset.slot='input-group';
       const field=node('textarea','md-comment');
+      inputKeys.set(field,token);
       field.dataset.slot='input-group-control';field.rows=1;field.placeholder=root?'回复 '+author(root)+'…':item.figure?'评论这张图…':'写评论…';
       field.setAttribute('aria-label',name(k)+'，'+field.placeholder);
       field.value=drafts.get(token)||'';
@@ -3258,13 +3314,25 @@ globalThis.StudioDetails = (() => {
       const existing=card.querySelector('.md-thread');
       const host=existing||node('section','md-thread');
       const list=host.firstElementChild||node('div','md-replies');
-      const rows=[];
+      const rows=[],ordered=[],children=new Map();
       for(const reply of replies.get(key)||[]){
+        const parent=reply.editorTarget?.seq;
+        if(parent!=null&&parent!==root.seq){
+          if(!children.has(parent))children.set(parent,[]);
+          children.get(parent).push(reply);
+        }else ordered.push(reply);
+      }
+      for(const reply of ordered.flatMap(r=>[r,...(children.get(r.seq)||[])])){
         if(reply.k!==item.k||reply.id!==id||reply.editSeq!==root.editSeq)continue;
         const row=node('div','md-response');
         row.dataset.seq=String(reply.seq);
         row.append(byline(author(reply),reply.at));
-        if(activeRole)row.append(node('div','md-note-source','回复 '+author(root)));
+        if(activeRole){
+          const target=reply.editorTarget;
+          if(target)row.dataset.editorReply=String(target.seq);
+          row.append(node('div','md-note-source',target?
+            '编辑反馈 · 回复 '+target.author+' #'+target.seq:'回复 '+author(root)));
+        }
         row.append(node('p','md-note-text',reply.text));
         rows.push(row);
       }
@@ -3445,12 +3513,32 @@ globalThis.StudioDetails = (() => {
       refreshComments();onUpdate?.();building=false;
       setTab(tab,true);layout();revealNewSelection();
     }
+    function rememberReview(){
+      const offset=scroll.scrollTop,key=active?.key,filtered=related?.has(key);
+      const top=active?.card.getBoundingClientRect().top;
+      const field=document.activeElement,token=inputKeys.get(field);
+      const range=token&&[field.selectionStart,field.selectionEnd,field.selectionDirection];
+      if(token)field.blur();
+      return ()=>{
+        const item=edits.find(i=>i.key===key);
+        if(item&&groups.has(item)&&groups.get(item)!==tab&&filtered&&item.figure){
+          related=new Set([key]);setTab(groups.get(item),true);
+        }
+        if(item&&current.includes(item))activate(item);
+        scroll.scrollTop=offset;
+        if(active?.key===key&&active&&top!=null)scroll.scrollTop+=active.card.getBoundingClientRect().top-top;
+        if(token){
+          const input=[...cards.querySelectorAll('.md-comment')].find(el=>inputKeys.get(el)===token);
+          if(input){input.focus({preventScroll:true});input.setSelectionRange(...range)}
+        }
+      }
+    }
     function changeReviewRound(){
       related=null;
       for(const view of Object.values(views)){view.selected=null;view.offset=0}
       setTab('all',true);scroll.scrollTop=0;
     }
-    return {update,setOpen,changeReviewRound,colorContext,trackInput,useDraftStore:store=>{draftStore=store},selectBody,selectFigure,clearFilter,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
+    return {update,setOpen,rememberReview,changeReviewRound,colorContext,trackInput,useDraftStore:store=>{draftStore=store},selectBody,selectFigure,clearFilter,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
       setSelections,showSelection,hasDrafts:()=>[...journal.values()].some(drafts=>[...drafts.values()].some(s=>s.trim()))};
   }
   return {mount,proposalNote,byline,commentKeys};
@@ -3467,6 +3555,7 @@ globalThis.StudioRemote=(()=>{
     const controller=new AbortController(),myNotes=new Map(),queue=[];
     let current=null, version=-1, events=[], active=true, saving=false, failure=null;
     let timer,watcher,polling=false,opening=false,flushing,remoteWaiting=false;
+    let refreshing=false,generation=0;
     const request=(path,options)=>session.request(path,{...options,signal:controller.signal});
     const endpoint=id=>'/api/chapters/'+encodeURIComponent(id);
     const dirty=()=>queue.length>0;
@@ -3618,12 +3707,12 @@ globalThis.StudioRemote=(()=>{
       }
     }
     async function poll(){
-      if(!active||!current||opening||polling||dirty()||saving||ui.hidden())return;
-      const c=current,base=version;
+      if(!active||!current||opening||refreshing||polling||dirty()||saving||ui.hidden())return;
+      const c=current,base=version,stamp=generation;
       polling=true;
       try{
         const state=await request(endpoint(c.id)+'?since='+base);
-        if(!active||current!==c||opening||dirty()||saving||base!==version)return;
+        if(!active||current!==c||opening||dirty()||saving||base!==version||stamp!==generation)return;
         if(state.version>base&&!state.unchanged){
           if(ui.editing()){ui.stats?.(c,state);remoteWaiting=true;status();return}
           install(c,state);
@@ -3634,11 +3723,64 @@ globalThis.StudioRemote=(()=>{
           failure=null
         }
       }catch(error){
-        if(active&&current===c&&!dirty()){
+        if(active&&current===c&&!dirty()&&stamp===generation){
           ui.stats?.(c,null);
           failure={poll:true,message:'暂时无法刷新，请重试。'}
         }
       }finally{polling=false;status()}
+    }
+    // Refresh is read-only. Stage a complete book before changing any live
+    // object: /api/book owns the art, chapter snapshots own edits and replies.
+    async function refresh(chapters){
+      if(!active||!current||refreshing)return;
+      const c=current,base=version;
+      const busy=()=>!active||opening||saving||dirty()||failure?.conflict||c!==current||base!==version;
+      const retained='有未同步输入或章节已切换，已保留本地内容，请稍后重试。';
+      if(busy()){ui.notice(retained);return}
+      refreshing=true;generation++;
+      ui.refreshing(true);
+      try{
+        const sources=(await request('/api/book')).chapters;
+        if(!Array.isArray(sources)||sources.length!==chapters.length)throw Error();
+        const staged=[];
+        for(let i=0;i<chapters.length;i+=2){
+          if(busy()){if(active)ui.notice(retained);return}
+          const batch=await Promise.all(chapters.slice(i,i+2).map(async target=>{
+            const source=sources.find(x=>x.id===target.id);
+            const snapshot=await request(endpoint(target.id));
+            if(!source||source.rows.length!==target.rows.length||!Array.isArray(source.figures)||
+               !Array.isArray(source.suggestions)||!Array.isArray(snapshot.rows)||
+               snapshot.rows.length!==source.rows.length||!snapshot.rows.every(s=>typeof s==='string')||
+               snapshot.review?.version!==1||!Array.isArray(snapshot.events)||
+               snapshot.version!==snapshot.events.length||snapshot.events.some((e,i)=>
+                 e.seq!==i+1||e.version!==e.seq||(e.chapter!=null&&e.chapter!==target.id))||
+               snapshot.version<ui.minVersion(target))throw Error();
+            const model={...source,rows:source.rows.map((row,k)=>({...row,b:snapshot.rows[k]}))};
+            StudioReview.init(model,snapshot.review);
+            return {target,model,snapshot};
+          }));
+          staged.push(...batch);
+        }
+        // Detect a concurrent source replacement during the chapter reads.
+        if(JSON.stringify(sources)!==JSON.stringify((await request('/api/book')).chapters))throw Error();
+        if(busy()){if(active)ui.notice(retained);return}
+        const here=staged.find(x=>x.target===c);
+        if(here.snapshot.version<base)throw Error();
+        const restore=ui.prepareRefresh(here.model);
+        if(!restore)return;
+        for(const {target,model,snapshot} of staged){
+          Object.assign(target,model);
+          if(target===c)install(c,snapshot);
+          else {StudioReview.init(target,snapshot.review);ui.stats(target,snapshot,true)}
+        }
+        restore();
+        ui.notice('已刷新全书审阅进度和当前章节。');
+      }catch{
+        if(active)ui.notice('刷新失败，请检查连接后再次点击刷新。');
+      }finally{
+        refreshing=false;
+        if(active){ui.refreshing(false);status()}
+      }
     }
     // Triggered only by the explicit "load server version" conflict choice.
     // Keep local inputs accessible for manual comparison, but never resubmit
@@ -3676,7 +3818,7 @@ globalThis.StudioRemote=(()=>{
       active=false;clearInterval(watcher);clearTimeout(timer);controller.abort();
       myNotes.clear();queue.length=0;events=[];current=null;
     }
-    return Object.freeze({start,open,edit,review,comment,post,selection,status,dirty,flush,poll,reload,dispose,user,role,
+    return Object.freeze({start,open,edit,review,comment,post,selection,status,dirty,flush,poll,refresh,reload,dispose,user,role,
       note:id=>myNotes.get(id)||'',get events(){return events},
       check:()=>failure?.conflict?ui.issue(failure,localInputs()):dirty()?flush():poll()});
   }
@@ -4084,6 +4226,7 @@ function mountDirectory(chapters,session){
    const summary=counts?labels[round-1]+' '+counts[round-1]:error?'读取失败，将自动重试':'读取中';
    const label='第 '+c.id+' 章 '+c.title+'，'+summary;
    if(button.title!==label){
+    button.querySelector('.toc-name').textContent=c.title;
     button.title=label;
     button.setAttribute('aria-label',label);
    }
@@ -4127,7 +4270,7 @@ function mountDirectory(chapters,session){
  nav.replaceChildren(table,rule);placeSelect();
  $('chapterCount').textContent=chapters.length+' 章';
  display();
- let current=null,timer;
+ let current=null,timer,paused=false,epoch=0;
  function selectChapter(c){
   if(c===current)return;
   current=c;
@@ -4167,13 +4310,13 @@ function mountDirectory(chapters,session){
   display()
  }
  async function refresh(c){
-  const item=rows.get(c),base=item.version;
+  const item=rows.get(c),base=item.version,started=epoch;
   try{
    const state=await session.request('/api/chapters/'+c.id+(base==null?'':'?since='+base),{signal});
-   if(signal.aborted||current===c||item.version!==base)return;
+   if(signal.aborted||current===c||item.version!==base||epoch!==started)return;
    receive(c,state)
   }catch{
-   if(current!==c&&item.version===base)receive(c,null)
+   if(current!==c&&item.version===base&&epoch===started)receive(c,null)
   }
  }
  // At most two concurrent reads. After initial load, rotate through pairs
@@ -4181,17 +4324,19 @@ function mountDirectory(chapters,session){
  let cursor=0;
  async function cycle(initial=false){
   if(signal.aborted)return;
-  if(!document.hidden){
+  if(!document.hidden&&!paused){
    const others=chapters.filter(c=>c!==current);
    const batch=initial?others:others.concat(others).slice(cursor,cursor+Math.min(2,others.length));
-   for(let i=0;i<batch.length&&!signal.aborted&&!document.hidden;i+=2){
+   for(let i=0;i<batch.length&&!signal.aborted&&!document.hidden&&!paused;i+=2){
     await Promise.all(batch.slice(i,i+2).filter(c=>c!==current).map(refresh))
    }
    cursor=(cursor+batch.length)%Math.max(others.length,1)
   }
   if(!signal.aborted)timer=setTimeout(cycle,[...rows.values()].some(r=>r.error)?6000:3000)
  }
- return {selectChapter,receive,round:()=>round,work:c=>rows.get(c)?.work,start:()=>cycle(true),dispose(){clearTimeout(timer);controller.abort();select.remove()}}
+ return {selectChapter,receive,round:()=>round,work:c=>rows.get(c)?.work,start:()=>cycle(true),
+  pause(value){paused=value;epoch++},version:c=>rows.get(c)?.version??0,
+  dispose(){clearTimeout(timer);controller.abort();select.remove()}}
 }
 
 ;
@@ -4739,6 +4884,46 @@ window.addEventListener('resize',()=>{if(mobile.matches)reading=document.body.cl
 let remote,directory,live=false,composing=false,lastSync={},recovery=[],deferred=false;
 const surface=$('workspace'),startup=$('startup');
 const info=$('saveStatus');
+const refreshBook=$('refreshBook');
+// Keep the native text selection and the owning editor focused during reads.
+refreshBook.onmousedown=e=>e.preventDefault();
+refreshBook.onclick=()=>{
+ if(!live)return;
+ if(composing){toast('请先完成当前输入，再刷新。');return}
+ remote.refresh(book);
+};
+function rememberPane(pane){
+ const offset=pane.scrollTop,top=pane.getBoundingClientRect().top;
+ const row=[...pane.querySelectorAll('.row')].find(el=>el.getBoundingClientRect().bottom>top+2&&el.offsetHeight);
+ const y=row?.getBoundingClientRect().top;
+ return ()=>{
+  pane.scrollTop=offset;
+  const target=row&&pane.querySelector('[data-row="'+row.dataset.row+'"]');
+  if(target?.offsetHeight)pane.scrollTop+=target.getBoundingClientRect().top-y;
+ };
+}
+function prepareRefresh(model){
+ const field=document.activeElement,editing=field?.matches('#right .le-input');
+ const k=editing?Number(field.closest('.row').dataset.row):null;
+ const range=editing&&[field.selectionStart,field.selectionEnd,field.selectionDirection];
+ const selection=selectionPanel.rememberSelection(model);
+ if(composing||!selection||(editing&&model.rows[k].b!==ch.rows[k].b)){
+  toast('当前选区或输入需要保留，请完成后再刷新。');return;
+ }
+ const panes=[rememberPane(l),rememberPane(r)],review=detailPanel.rememberReview();
+ const scroll=$('toc').scrollTop;
+ return ()=>{
+  drawChapter(ch,[l.scrollTop,r.scrollTop]);
+  $('toc').scrollTop=scroll;
+  panes.forEach(restore=>restore());
+  review();
+  if(editing){
+   const input=r.querySelector('[data-row="'+k+'"] .le-input');
+   if(input){input.focus({preventScroll:true});input.setSelectionRange(...range)}
+  }
+  selection();progress();
+ };
+}
 // Keep the original review operations, comment offsets and card grouping.
 // Only the reader's coloured spans use these smaller UTF-16 intervals.
 function paragraphMarks(row,analysis){
@@ -4917,7 +5102,14 @@ window.openStudio=async session=>{
  const ui={
    lock:on=>{surface.inert=on},
    hidden:()=>document.hidden,
-   editing:activeEditor,
+   editing:()=>activeEditor()||selectionPanel.selecting()||selectionPanel.hasDraft(),
+   prepareRefresh,minVersion:c=>directory.version(c),
+   refreshing(on){
+    directory.pause(on);refreshBook.disabled=on;
+    refreshBook.setAttribute('aria-busy',String(on));
+    refreshBook.setAttribute('aria-label',on?'刷新中':'刷新');
+    if(on)toast('正在刷新…');
+   },
    status:setStatus,
    draw:(c,pos)=>{startup.hidden=true;surface.hidden=false;drawChapter(c,pos)},
    book:chapters=>{book=chapters;directory=mountDirectory(book,session);applyPrefs()},

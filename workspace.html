@@ -6,8 +6,8 @@
 <title>书稿协作 · 校订 Studio</title>
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
-<link rel="stylesheet" href="./workspace.css?v=774ef159bfc1b50d">
-<script defer src="./workspace-ui.js?v=9121a5bbb7ac3a81"></script>
+<link rel="stylesheet" href="./workspace.css?v=be9551ff43d50e04">
+<script defer src="./workspace-ui.js?v=3c97fec3d65c752f"></script>
 
 </head>
 <body>
@@ -30,6 +30,7 @@
       <button id="all" data-slot="toggle-group-item" aria-pressed="true"><i data-ico="columns"></i>全文对照</button>
       <button id="changes" data-slot="toggle-group-item" aria-pressed="false"><i data-ico="diff"></i>仅看修改<span id="badge" data-slot="badge">0</span></button>
     </div>
+    <button type="button" id="refreshBook" title="刷新全书进度和当前章节">刷新</button>
     <div class="tools">
       <button class="icon" data-slot="button" data-variant="ghost" id="search" title="搜索全书 (⌘ K)" aria-label="搜索全书" data-ico="search"></button>
       <button class="icon" data-slot="button" data-variant="ghost" id="type" title="阅读设置" aria-label="阅读设置" aria-controls="typeMenu" aria-expanded="false" data-ico="type"></button>
