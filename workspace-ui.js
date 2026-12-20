@@ -1454,12 +1454,43 @@ const StaticArt=(()=>{
    return wrap
   }catch{return null}
  }
+ // Only visible SVG text can stand in for prose. Ignore title/description
+ // metadata and allow the diagram to reorder labels or wrap their text.
+ function covers(art,rows){
+  const svg=art?.querySelector('svg');
+  const box=svg?.viewBox.baseVal;
+  if(!box||box.width<=0||box.height<=0)return false;
+  const words=s=>s.normalize('NFC').match(/[\p{L}\p{M}\p{N}]+/gu)||[];
+  let ink=[...svg.querySelectorAll('text')].flatMap(t=>words(t.textContent)).join('');
+  for(const word of rows.flatMap(words).sort((a,b)=>b.length-a.length)){
+   const at=ink.indexOf(word);
+   if(at<0)return false;
+   ink=ink.slice(0,at)+ink.slice(at+word.length);
+  }
+  return true
+ }
+ function range(fig){
+  const {start,end,expected}=fig.replaceRows||{};
+  if(!Number.isInteger(start)||start<1||!Number.isInteger(end)||end<start||
+     ![start,start-1].includes(fig.k)||!Array.isArray(expected)||expected.length!==end-start+1||
+     !expected.every(t=>typeof t==='string'&&t.trim()))return null;
+  return fig.replaceRows
+ }
  function replacement(fig){
   const link=ch?.suggestions?.find(p=>p.requiresFigure===fig.id);
-  if(!link)return null;
+  if(!link){
+   if(!fig.replaceRows)return null;
+   const art=draw(fig),spec=range(fig);
+   if(spec&&covers(art,spec.expected))return art;
+   const unavailable=document.createElement('figure');
+   unavailable.className='book-figure figure-fallback';
+   unavailable.textContent='图示暂不可用，已保留正文。';
+   return unavailable;
+  }
   const art=draw(fig);
-  if(art)return art;
-  if(!fig.art&&Array.isArray(fig.items)&&fig.items.length&&fig.items.every(i=>i?.label&&i.text))return null;
+  if(art&&(!fig.lead||(link.fallbackAfter?.startsWith(fig.lead+'\n')&&
+     covers(art,[link.fallbackAfter.slice(fig.lead.length)]))))return art;
+  if(!fig.lead&&!fig.art&&Array.isArray(fig.items)&&fig.items.length&&fig.items.every(i=>i?.label&&i.text))return null;
   const fallback=document.createElement('figure');
   fallback.className='book-figure figure-fallback';
   fallback.textContent=link.fallbackAfter.slice(link.after.length);
@@ -1468,6 +1499,14 @@ const StaticArt=(()=>{
  function place(row,slot,fig,c){
   const line=row.querySelector('.line');
   if(slot.querySelector('.static-art')){
+   if(fig.lead){
+    const link=c.suggestions.find(p=>p.requiresFigure===fig.id);
+    if(link?.fallbackAfter?.startsWith(fig.lead+'\n')&&!c.rows[link.k].b.startsWith(fig.lead)){
+     const lead=document.createElement('p');
+     lead.className='figure-lead';lead.textContent=fig.lead;
+     slot.prepend(lead);
+    }
+   }
    if(c.id==='01'&&fig.k===8&&fig.id==='fig-01-truths'){
     line.before(slot);return
    }
@@ -1487,11 +1526,58 @@ const StaticArt=(()=>{
   }
   row.append(slot)
  }
+ // Keep both sides indexed by their original row numbers. Only the right
+ // side folds. Paired wrappers let scroll alignment use one group height.
+ function foldRows(c,fig){
+  const spec=range(fig);
+  if(!spec||!figureSlot(fig.id)?.querySelector('.static-art'))return;
+  const {start,end,expected}=spec;
+  const inside=p=>p.k>=start&&p.k<=end;
+  if(expected.some((text,i)=>c.rows[start+i]?.b!==text||c.rows[start+i].a!==text)||
+     StudioReview.pending(c).some(inside)||StudioReview.conflicts(c).some(inside)||
+     c.figures.some(f=>f!==fig&&inside(f)))return;
+  const pairs=[l,r].map(pane=>Array.from({length:end-fig.k+1},(_,i)=>
+    pane.querySelector('[data-row="'+(fig.k+i)+'"]')));
+  if(pairs.some((rows,j)=>rows.some((el,i)=>!el||el.parentElement!==[l,r][j]||
+    (i&&rows[i-1].nextElementSibling!==el))))return;
+  for(const rows of pairs){
+   const group=document.createElement('div');
+   group.className='figure-records';
+   rows[0].before(group);group.append(...rows);
+   if(!r.contains(group))continue;
+   const button=document.createElement('button');
+   button.type='button';button.className='figure-expand';button.textContent='展开原文并编辑';
+   const contents=rows.slice(start-fig.k);
+   rows[0].append(button);
+   const show=()=>{
+    for(const row of contents){
+     row.hidden=false;
+     row.classList.remove('figure-folded');
+    }
+    button.remove();folded.delete(group);align();
+   };
+   folded.set(group,show);
+   button.onclick=()=>{show();StudioLines.focus(contents[0].querySelector('.passage'))};
+   for(const row of contents){
+    if(row===rows[0])row.classList.add('figure-folded');
+    else row.hidden=true;
+   }
+  }
+ }
+ const folded=new WeakMap();
  function reveal(row){
+  folded.get(row.closest('.figure-records'))?.();
   const preview=row.querySelector('.art-lead');
   if(preview){preview.remove();align()}
  }
- return {draw,place,reveal,replacement}
+ function revealQuote(pos){
+  if(pos.side!=='b')return;
+  for(let i=pos.k;i<=pos.endK;i++){
+   const row=r.querySelector('[data-row="'+i+'"]');
+   if(row)reveal(row);
+  }
+ }
+ return {draw,place,reveal,replacement,range,foldRows,revealQuote}
 })();
 
 ;
@@ -1745,7 +1831,7 @@ globalThis.StudioSelection=(()=>{
    const quote=excerpt(ch,range);
    if(!quote||/[\uD800-\uDFFF]/u.test(quote))return null;
    // A filtered view must never add hidden text to the captured quotation.
-   for(let i=a.k;i<=b.k;i++)if(!passage(a.side,i))return null;
+   for(let i=a.k;i<=b.k;i++)if(!passage(a.side,i)||passage(a.side,i).closest('.figure-folded,.row[hidden]'))return null;
    return {...range,quote};
  }
  function fromDocument(ch){
@@ -1794,7 +1880,7 @@ globalThis.StudioSelection=(()=>{
    for(let i=pos.k;i<=pos.endK;i++){
      const p=passage(pos.side,i);
      if(!p)continue;
-     const base=p.getBoundingClientRect(),seen=new Set();
+     const base=(p.closest('.join-reading')||p).getBoundingClientRect(),seen=new Set();
      for(const r of extent(p,pos)){
        const key=[r.top,r.left,r.width,r.height].join(',');
        if(seen.has(key))continue;
@@ -2042,6 +2128,7 @@ globalThis.StudioSelection=(()=>{
      if(!editor.hidden){focusDraft();return}
      hide();clearMarks();
      showSide?.(pos.side);
+     dock?.revealQuote?.(pos);
      const p=passage(pos.side,pos.k);
      if(!p)return;
      const panel=pane(pos.side),bounds=panel.getBoundingClientRect();
@@ -2553,6 +2640,7 @@ collaborationCards.updateUnread=(chapter,items,tab,toggle,groupsByCard)=>{
 // Shared reader only. The editor is outside the reconciled card list and
 // survives tab changes without becoming a review item or a second draft.
 const reviewComposer={
+  revealQuote(pos){StaticArt.revealQuote(pos)},
   mount(editor,signal){
     // The embedded reader shares the host's on-screen keyboard.
     const viewport=window.parent.visualViewport;
@@ -4084,7 +4172,10 @@ function visibleFigures(c){
  return (c.figures||[]).filter(fig=>!['rejected','inactive'].includes(StudioReview.figureStatus(c,fig.id)))
 }
 function inFilter(x,k,c=ch){
- return StudioReview.joins(c).some(p=>p.joinNext===k)||changed(x,k,c)||visibleFigures(c).some(fig=>fig.k===k)
+ return StudioReview.joins(c).some(p=>p.joinNext===k)||changed(x,k,c)||visibleFigures(c).some(fig=>{
+  const range=StaticArt.range(fig);
+  return fig.k===k||(range&&range.start-1<=k&&k<=range.end)
+ })
 }
 function count(c){
  const affected=new Set(StudioReview.pending(c).map(item=>item.k));
@@ -4292,14 +4383,14 @@ function drawChapter(c,pos){
   html[0]+=renderLine(x,k,false,analyses[k]);html[1]+=renderLine(x,k,true,analyses[k]);
  });
  l.innerHTML=html[0];r.innerHTML=html[1];$('empty').hidden=Boolean(html[0]);
- for(const fig of visibleFigures(c))insertFigure(fig);joinRecords(c);
+ for(const fig of visibleFigures(c))insertFigure(fig);joinRecords(c);for(const fig of visibleFigures(c))StaticArt.foldRows(c,fig);
  detailPanel.update(c,analyses);
  const p=pos||positions[c.id+changes]||[0,0];
  align();l.scrollTop=p[0];r.scrollTop=p[1];progress();
 }
 function sizePair(left,right){
  left.style.minHeight=right.style.minHeight='';
- if(right.closest('.joined-records')){align();return}
+ if(right.closest('.joined-records,.figure-records')){align();return}
  if(!mobile.matches&&sync){
   const h=Math.ceil(Math.max(left.getBoundingClientRect().height,right.getBoundingClientRect().height));
   left.style.minHeight=right.style.minHeight=h+'px';
@@ -4801,7 +4892,7 @@ function joinRecords(c){
    const set=open=>{
     group.classList.toggle('join-reading',!open);
     toggle.setAttribute('aria-expanded',String(open));
-    toggle.textContent=open?'返回连读':'编辑这两段';
+    toggle.textContent=open?'分开编辑中 · 返回合段预览':'已合段预览 · 分开编辑';
     for(const mirror of group.querySelectorAll('.le-mirror'))mirror.setAttribute('aria-hidden',String(open));
    };
    toggle.onclick=()=>{set(group.classList.contains('join-reading'));align()};
