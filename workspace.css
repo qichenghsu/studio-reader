@@ -877,3 +877,56 @@ dialog.wide .static-art{min-width:680px}
 #detailPanel .md-change .detail-note{white-space:pre-line;overflow-wrap:anywhere}
 /* Keep the indent clickable without painting it alongside the new text. */
 #right .le-break[data-review-id][data-range-to]:has(+.le-text[data-review-id]){background:transparent}
+
+/* Shared chapter directory. The local editor keeps its original badges. */
+#aside #statsToggle{display:none}
+#statsStatus{color:var(--muted);font-size:12px;padding:0 14px 6px}
+#statsStatus:empty{display:none}
+#aside #toc{display:block;padding:0 7px 6px;overflow:auto}
+#toc table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+#toc :is(td,th){padding:0;font-weight:500;text-align:center;font-size:13px}
+#toc tr>:first-child{text-align:left}
+#toc tr>:nth-child(2){width:34px;color:#924300}
+#toc tr>:nth-child(3){width:38px;color:#174e8b}
+#toc tr>:nth-child(4){width:46px;color:#17633c}
+#toc thead,#toc tfoot{position:sticky;z-index:2;background:var(--sidebar,#fafafa)}
+#toc thead{top:0}
+#toc tfoot{bottom:0}
+#toc thead th{padding:7px 0;font-size:12px;line-height:1.35;border-bottom:1px solid var(--line)}
+#toc tfoot :is(th,td){padding:10px 0;font-weight:600;border-top:1px solid var(--line)}
+#toc :is(thead,tfoot) th:first-child{padding-left:6px}
+#toc tbody tr{cursor:pointer}
+#toc tbody tr:hover{background:var(--secondary)}
+#toc tbody tr:has([aria-current]){background:#eaeaea}
+#toc tbody tr:has([aria-current]) td{font-weight:700}
+#aside #toc button{width:100%;max-width:none;justify-content:flex-start;padding:8px 4px 8px 6px;gap:5px;font-size:13px}
+#toc .toc-name{white-space:normal;text-overflow:clip;overflow:visible;text-wrap:balance}
+#statsRule{padding:10px 6px;font:12px/1.6 var(--ui);color:var(--muted)}
+@media(min-width:1152px){
+ #aside{--toc-width:clamp(234px,18vw,272px)}
+}
+@media(max-width:1151px){
+ #aside #statsToggle{display:flex;justify-content:center;align-items:center;padding:5px;width:48px;min-height:36px;font-size:13px;font-weight:600;z-index:22;transition:none}
+ #aside #statsToggle[aria-expanded=true]{color:white;background:var(--ink)}
+ #statsStatus{position:absolute;clip-path:inset(100%);width:1px;height:1px;padding:0}
+ #toc:not(.stats-open) :is(thead,tfoot,#statsRule){display:none}
+ #aside #toc.stats-open{
+  display:block;position:fixed;inset:8px auto auto 56px;width:min(360px,calc(100vw - 64px));max-height:calc(100dvh - 16px);
+  z-index:21;background:var(--sidebar,#fafafa);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 30px #0002
+ }
+ #toc.stats-open .toc-name{display:block}
+ #toc.stats-open button[aria-current]::before{top:25%;left:0;width:2px;height:50%}
+}
+@media(min-width:900px) and (max-width:1151px){
+ #toc:not(.stats-open) td{display:none}
+ #aside #toc:not(.stats-open) button{justify-content:center;padding-inline:0}
+}
+@media(max-width:899px){
+ #aside #toc.stats-open{inset:54px auto auto 8px;width:min(360px,calc(100vw - 16px));max-height:calc(100dvh - 62px)}
+ #aside #toc:not(.stats-open){padding:3px 6px;overflow-y:hidden}
+ #toc:not(.stats-open) table{display:block}
+ #toc:not(.stats-open) tbody{display:flex;align-items:center;gap:4px;width:max-content}
+ #toc:not(.stats-open) tr{display:flex;align-items:center;border-radius:6px;padding-right:5px}
+ #toc:not(.stats-open) tr td{font-size:12px;width:auto;min-width:2.2ch;margin-inline:2px}
+ #aside #toc:not(.stats-open) button{width:auto;max-width:46vw;min-height:38px;padding:4px 6px}
+}

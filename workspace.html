@@ -6,8 +6,8 @@
 <title>书稿协作 · 校订 Studio</title>
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
-<link rel="stylesheet" href="./workspace.css?v=80c7c1eb86eafa85">
-<script defer src="./workspace-ui.js?v=f20716f1a0050922"></script>
+<link rel="stylesheet" href="./workspace.css?v=d713190416cdb595">
+<script defer src="./workspace-ui.js?v=20a59fbe691c5ccb"></script>
 
 </head>
 <body>
@@ -19,6 +19,8 @@
     <div><h1>书稿协作</h1><span>校订 Studio</span></div>
   </div>
   <div class="toc-head" data-slot="sidebar-group-label"><b>章节目录</b><span id="chapterCount"></span></div>
+  <button id="statsToggle" type="button" aria-expanded="false" aria-controls="toc">统计</button>
+  <span id="statsStatus" role="status"></span>
   <nav id="toc" data-slot="sidebar-content" aria-label="选择章节"></nav>
 </aside>
 <main>

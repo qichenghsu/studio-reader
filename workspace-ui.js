@@ -2869,6 +2869,7 @@ globalThis.StudioRemote=(()=>{
       for(const n of review.comments||[])if(n.actor?.id===user.id)myNotes.set(n.id,n.text);
       c.rows.forEach((r,k)=>{r.b=rows[k]});
       StudioReview.init(c,review);
+      ui.stats?.(c,snapshot,true);
       remoteWaiting=false;
       failure=null;
     }
@@ -3002,13 +3003,19 @@ globalThis.StudioRemote=(()=>{
         const state=await request(endpoint(c.id)+'?since='+base);
         if(!active||current!==c||opening||dirty()||saving||base!==version)return;
         if(state.version>base&&!state.unchanged){
-          if(ui.editing()){remoteWaiting=true;status();return}
+          if(ui.editing()){ui.stats?.(c,state);remoteWaiting=true;status();return}
           install(c,state);
           ui.received({same:false,events:[],remote:true});
         }
-        if(failure?.poll)failure=null;
+        if(failure?.poll){
+          if(state.unchanged)ui.stats?.(c,state,true);
+          failure=null
+        }
       }catch(error){
-        if(active&&!dirty())failure={poll:true,message:'暂时无法刷新，请重试。'};
+        if(active&&current===c&&!dirty()){
+          ui.stats?.(c,null);
+          failure={poll:true,message:'暂时无法刷新，请重试。'}
+        }
       }finally{polling=false;status()}
     }
     // Triggered only by the explicit "load server version" conflict choice.
@@ -3053,6 +3060,162 @@ globalThis.StudioRemote=(()=>{
   }
   return {create};
 })();
+
+;
+// Count review IDs, not changed rows, highlights, people or history events.
+function chapterCounts(c){
+ const items=new Map(),blocked=new Set(StudioReview.conflicts(c).map(x=>x.id));
+ const figures=new Set((c.figures||[]).map(f=>f.id));
+ for(const p of StudioReview.pending(c))items.set(p.id,p.round===2?1:0);
+ // A confirmed proposal leaves pending, including old decisions without a round.
+ for(const d of StudioReview.committed(c).decisions){
+  if(d.status==='accepted'&&!figures.has(d.id))items.set(d.id,2);
+ }
+ for(const id of figures){
+  const stage=['pending','firstAccepted','accepted'].indexOf(StudioReview.figureStatus(c,id));
+  if(stage>=0)items.set(id,stage);
+ }
+ const counts=[0,0,0];
+ for(const [id,stage] of items)if(!blocked.has(id))counts[stage]++;
+ return counts
+}
+
+function mountDirectory(chapters,session){
+ const labels=['待审','一审通过','二审已确认'];
+ const nav=$('toc'),toggle=$('statsToggle'),compact=matchMedia('(max-width:1151px)');
+ const controller=new AbortController(),{signal}=controller;
+ const rows=new Map(),table=document.createElement('table');
+ table.setAttribute('aria-label','各章审阅进度');
+ table.setAttribute('aria-describedby','statsRule');
+ table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col">待审</th><th scope="col">一审<br>通过</th><th scope="col">二审<br>已确认</th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td><td></td><td></td></tr></tfoot>';
+ const total=table.tFoot.rows[0],body=table.tBodies[0];
+ const rule=document.createElement('div');
+ rule.id='statsRule';
+ rule.textContent='文字建议和插图每项计一次。退回、撤销、冲突、手改和评论不计。';
+ function put(tr,values){
+  for(let i=0;i<3;i++){
+   const text=values?String(values[i]):'—';
+   if(tr.cells[i+1].textContent!==text)tr.cells[i+1].textContent=text;
+  }
+ }
+ function display(){
+  const sums=[0,0,0];
+  let failed=0,loaded=0;
+  for(const [c,item] of rows){
+   const {tr,button,error}=item,counts=error?null:item.counts;
+   put(tr,counts);
+   if(counts){
+    loaded++;
+    counts.forEach((n,i)=>sums[i]+=n);
+   }else if(error)failed++;
+   const summary=counts?labels.map((s,i)=>s+' '+counts[i]).join('，'):error?'读取失败，将自动重试':'读取中';
+   const label='第 '+c.id+' 章 '+c.title+'，'+summary;
+   if(button.title!==label){
+    button.title=label;
+    button.setAttribute('aria-label',label);
+   }
+  }
+  put(total,loaded===rows.size?sums:null);
+  const message=failed?failed+' 章读取失败，自动重试中':loaded<rows.size?'正在读取 '+loaded+' / '+rows.size+' 章':'';
+  if($('statsStatus').textContent!==message)$('statsStatus').textContent=message;
+  toggle.title=message||'查看全书审阅统计';
+ }
+ function expand(open){
+  nav.classList.toggle('stats-open',open);
+  toggle.setAttribute('aria-expanded',String(open));
+  toggle.textContent=open?'收起':'统计';
+  if(open)nav.querySelector('[aria-current]')?.focus({preventScroll:true});
+  revealChapter(nav.querySelector('[aria-current]'))
+ }
+ toggle.onclick=()=>expand(!nav.classList.contains('stats-open'));
+ document.addEventListener('pointerdown',e=>{
+  if(nav.classList.contains('stats-open')&&!nav.contains(e.target)&&!toggle.contains(e.target))expand(false)
+ },{signal});
+ nav.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&nav.classList.contains('stats-open')){
+   e.preventDefault();expand(false);toggle.focus()
+  }
+ },{signal});
+ nav.addEventListener('focusout',e=>{
+  if(e.relatedTarget&&!nav.contains(e.relatedTarget)&&e.relatedTarget!==toggle&&nav.classList.contains('stats-open'))expand(false)
+ },{signal});
+ compact.addEventListener('change',()=>expand(false),{signal});
+ for(const c of chapters){
+  const tr=body.insertRow(),button=chapterButton(c);
+  tr.innerHTML='<th scope="row"></th><td></td><td></td><td></td>';
+  button.querySelector('em').remove();
+  tr.cells[0].append(button);
+  tr.onclick=e=>{
+   if(!button.contains(e.target)){button.click();return}
+   if(nav.classList.contains('stats-open'))expand(false)
+  };
+  rows.set(c,{tr,button})
+ }
+ nav.replaceChildren(table,rule);
+ $('chapterCount').textContent=chapters.length+' 章';
+ display();
+ let current=null,timer;
+ function selectChapter(c){
+  if(c===current)return;
+  current=c;
+  for(const [chapter,{button}] of rows){
+   if(chapter===c)button.setAttribute('aria-current','true');
+   else button.removeAttribute('aria-current');
+   button.tabIndex=chapter===c?0:-1;
+  }
+  revealChapter(rows.get(c)?.button)
+ }
+ // The live editor owns its own review model. Never install a background
+ // response into that editor, change its base version or touch its drafts.
+ function receive(c,state,installed=false){
+  const item=rows.get(c);
+  if(!item||signal.aborted)return;
+  if(!state){item.error=true;display();return}
+  if(state.version<item.version)return;
+  if(state.unchanged){
+   if(item.counts&&state.version===item.version&&item.error){item.error=false;display()}
+   return
+  }
+  let model=c;
+  if(!installed){
+   if(!Number.isSafeInteger(state.version)||state.version<0||state.review?.version!==1||
+      !Array.isArray(state.rows)||state.rows.length!==c.rows.length||
+      !state.rows.every(s=>typeof s==='string'))throw Error('章节统计不可用');
+   model={...c,rows:c.rows.map((row,k)=>({...row,b:state.rows[k]}))};
+   StudioReview.init(model,state.review)
+  }
+  item.version=state.version;
+  item.counts=chapterCounts(model);
+  item.error=false;
+  display()
+ }
+ async function refresh(c){
+  const item=rows.get(c),base=item.version;
+  try{
+   const state=await session.request('/api/chapters/'+c.id+(base==null?'':'?since='+base),{signal});
+   if(signal.aborted||current===c||item.version!==base)return;
+   receive(c,state)
+  }catch{
+   if(current!==c&&item.version===base)receive(c,null)
+  }
+ }
+ // At most two concurrent reads. After initial load, rotate through pairs
+ // using the revision endpoint. Pause when hidden and back off on errors.
+ let cursor=0;
+ async function cycle(initial=false){
+  if(signal.aborted)return;
+  if(!document.hidden){
+   const others=chapters.filter(c=>c!==current);
+   const batch=initial?others:others.concat(others).slice(cursor,cursor+Math.min(2,others.length));
+   for(let i=0;i<batch.length&&!signal.aborted&&!document.hidden;i+=2){
+    await Promise.all(batch.slice(i,i+2).filter(c=>c!==current).map(refresh))
+   }
+   cursor=(cursor+batch.length)%Math.max(others.length,1)
+  }
+  if(!signal.aborted)timer=setTimeout(cycle,[...rows.values()].some(r=>r.error)?6000:3000)
+ }
+ return {selectChapter,receive,start:()=>cycle(true),dispose(){clearTimeout(timer);controller.abort()}}
+}
 
 ;
 'use strict';
@@ -3109,7 +3272,9 @@ let navBook,navCurrent;
 // own scroll positions, including when the strip changes orientation.
 function revealChapter(button){
  if(!button)return;
- const clip=chapterNav.getBoundingClientRect(),item=button.getBoundingClientRect();
+ const bounds=chapterNav.getBoundingClientRect(),item=button.getBoundingClientRect();
+ const clip={left:bounds.left,right:bounds.right,top:bounds.top+chapterNav.querySelector('thead').offsetHeight,
+  bottom:bounds.bottom-chapterNav.querySelector('tfoot').offsetHeight};
  if(item.top<clip.top)chapterNav.scrollTop+=item.top-clip.top-4;
  else if(item.bottom>clip.bottom)chapterNav.scrollTop+=item.bottom-clip.bottom+4;
  if(item.left<clip.left)chapterNav.scrollLeft+=item.left-clip.left-4;
@@ -3132,32 +3297,12 @@ function chapterButton(c){
  };
  return button;
 }
-function toc(){
- if(navBook!==book){
-  navBook=book;navCurrent=null;
-  $('chapterCount').textContent=book.length+' 章';
-  chapterNav.replaceChildren(...book.map(chapterButton));
- }
- book.forEach((c,index)=>{
-  const button=chapterNav.children[index],badge=button.lastElementChild;
-  const total=count(c),active=c===ch;
-  if(active)button.setAttribute('aria-current','true');
-  else button.removeAttribute('aria-current');
-  button.tabIndex=active?0:-1;
-  badge.hidden=!total;badge.textContent=total||'';
-  const label='第 '+c.id+' 章 '+c.title+(total?'，涉及 '+total+' 段':'');
-  button.title=label;button.setAttribute('aria-label',label);
- });
- if(navCurrent!==ch){
-  navCurrent=ch;
-  revealChapter(chapterNav.querySelector('[aria-current]'));
- }
-}
+function toc(){directory?.selectChapter(ch)}
 // Moving focus never loads a chapter. Enter / Space use the same activation
 // path as a click, including draft protection and authenticated sync.
 chapterNav.addEventListener('keydown',event=>{
  if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
- const items=[...chapterNav.children],at=items.indexOf(event.target);
+ const items=[...chapterNav.querySelectorAll('button[data-chapter]')],at=items.indexOf(event.target);
  if(at<0)return;
  const index={ArrowLeft:at-1,ArrowUp:at-1,ArrowRight:at+1,ArrowDown:at+1,Home:0,End:items.length-1}[event.key];
  if(!Number.isInteger(index))return;
@@ -3606,7 +3751,7 @@ window.addEventListener('resize',()=>{if(mobile.matches)reading=document.body.cl
 ;
 // Loaded in an isolated, same-origin workspace frame. The session callback
 // is bound to the person who opened it and is revoked on logout.
-let remote,live=false,composing=false,lastSync={},recovery=[],deferred=false;
+let remote,directory,live=false,composing=false,lastSync={},recovery=[],deferred=false;
 const surface=$('workspace'),startup=$('startup');
 const info=$('saveStatus');
 // Keep the original review operations, comment offsets and card grouping.
@@ -3773,16 +3918,17 @@ window.openStudio=async session=>{
    editing:activeEditor,
    status:setStatus,
    draw:(c,pos)=>{startup.hidden=true;surface.hidden=false;drawChapter(c,pos)},
-   book:chapters=>{book=chapters;applyPrefs()},
+   book:chapters=>{book=chapters;directory=mountDirectory(book,session);applyPrefs()},
+   stats:(...args)=>directory.receive(...args),
    notice:toast,received:refreshShared,
    issue:(reason,items)=>{if(reason?.conflict)showInputs(stamp(items),true);else toast('暂时无法同步，请先重试。')},
    recovered:items=>{recovery.push(...stamp(items));toast('已保留本次输入，可在底部查看。')}
  };
  remote=StudioRemote.create(session,ui);
- try{await remote.start()}
+ try{await remote.start();if(live)directory.start()}
  catch(error){
    if(!live)return;
-   remote.dispose();live=false;
+   directory?.dispose();remote.dispose();live=false;
    startup.hidden=false;surface.hidden=true;
    startup.querySelector('span').textContent='章节未能同步，请检查连接。';
    const retry=startup.querySelector('button');retry.hidden=false;
@@ -3796,6 +3942,6 @@ window.syncStudio=async()=>{
  return await remote.flush()&&!remote.dirty()&&!recovery.length&&!detailPanel.hasDrafts()&&!selectionPanel?.hasDraft?.();
 };
 window.closeStudio=()=>{
- live=false;selectionPanel?.dispose();remote?.dispose();recovery=[];book=[];ch=null;analyses=[];
+ live=false;directory?.dispose();selectionPanel?.dispose();remote?.dispose();recovery=[];book=[];ch=null;analyses=[];
  document.body.replaceChildren();
 };
