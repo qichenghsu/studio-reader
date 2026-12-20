@@ -1369,6 +1369,65 @@ globalThis.StudioLines=(()=>{
 })();
 
 ;
+// Private figures arrive only inside the authenticated book. Recreate
+// primitives, never parse markup or allow links, styles, events or paint URLs.
+const StaticArt=(()=>{
+ const tags=new Set('g path circle rect text title desc line'.split(' '));
+ const attrs=new Set('width height viewBox x y x1 x2 y1 y2 r rx cx cy d fill stroke stroke-width stroke-linecap font-family font-size font-weight letter-spacing text-anchor transform'.split(' '));
+ function draw(fig){
+  if(!fig.art?.tree)return null;
+  let remaining=500;
+  function make([tag,props,text,children],depth){
+   if(--remaining<0||depth>8||!(depth?tags.has(tag):tag==='svg'))throw Error();
+   const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+   for(const [key,value] of Object.entries(props)){
+    if(!attrs.has(key)||typeof value!=='string')throw Error();
+    if((key==='fill'||key==='stroke')&&!/^(none|#[a-f0-9]{6})$/i.test(value))throw Error();
+    el.setAttribute(key,value)
+   }
+   if(text)el.textContent=text;
+   for(const child of children)el.append(make(child,depth+1));
+   return el
+  }
+  try{
+   const svg=make(fig.art.tree,0);
+   if(!svg.hasAttribute('viewBox')||!svg.querySelector('text'))return null;
+   const wrap=document.createElement('figure');
+   wrap.className='book-figure static-art';
+   wrap.append(svg);
+   return wrap
+  }catch{return null}
+ }
+ function place(row,slot,fig,c){
+  const line=row.querySelector('.line');
+  if(slot.querySelector('.static-art')){
+   if(c.id==='01'&&fig.k===8&&fig.id==='fig-01-truths'){
+    line.before(slot);return
+   }
+   if(c.id==='04'&&fig.k===33&&fig.id==='fig-04-merit'){
+    const {lead,variants}=fig.art,full=c.rows[fig.k].b;
+    if(lead&&Array.isArray(variants)&&variants.includes(full)&&full.startsWith(lead)){
+     const preview=document.createElement('div'),button=document.createElement('button');
+     preview.className='art-lead';
+     for(const part of lead.split('\n')){
+      const block=document.createElement('div');block.textContent=part;preview.append(block)
+     }
+     button.type='button';button.textContent='展开全文并编辑';
+     button.onclick=()=>{reveal(row);StudioLines.focus(line.querySelector('.passage'))};
+     preview.append(button);line.before(preview)
+    }
+   }
+  }
+  row.append(slot)
+ }
+ function reveal(row){
+  const preview=row.querySelector('.art-lead');
+  if(preview){preview.remove();align()}
+ }
+ return {draw,place,reveal}
+})();
+
+;
 // Shared by the editor and reader. Captions and terms are real text, with
 // no data, review state or manuscript-editing behaviour in this renderer.
 globalThis.StudioFigures=(()=>{
@@ -1379,7 +1438,7 @@ globalThis.StudioFigures=(()=>{
   if(text!=null)el.textContent=text;
   return el
  }
- function render({title,layout,items}){
+ function render(fig){const art=StaticArt.draw(fig);if(art)return art;const {title,layout,items}=fig;
   const type=['grid','pair','trio','rows'].includes(layout)?layout:'rows';
   const four=type==='grid'&&items.length===4;
   const figure=node('figure','book-figure bf-'+type+(four?' bf-four':''));
@@ -3156,6 +3215,7 @@ function locateEdit(k,fromB=0,fromA=fromB,id){
  for(const pane of [r,l]){
   const row=pane.querySelector('[data-row="'+k+'"]');
   if(!row)continue;
+  StaticArt.reveal(row);
   const at=pane===r?fromB:fromA;
   const marks=[...row.querySelectorAll('.le-mirror [data-from]')].filter(mark=>
    id?mark.dataset.reviewId===id:!mark.dataset.reviewId);
@@ -3231,7 +3291,7 @@ function insertFigure(fig){
  image.onkeydown=e=>{
   if(e.key==='Enter'||e.key===' '){e.preventDefault();image.click()}
  };
- row.append(slot)
+ StaticArt.place(row,slot,fig,ch)
 }
 function locateFigure(k,id){
  const slot=figureSlot(id);

@@ -866,3 +866,11 @@ body.details-narrow #detailPanel .md-change{padding:12px 14px;gap:8px}
  #studioAccount{margin-left:4px}
  #saveStatus{font-size:12px;padding-inline:4px}
 }
+.book-figure.static-art{border:0;background:none;letter-spacing:normal}
+.static-art>svg{display:block;width:100%;height:auto}
+.figure-slot:has(+.line){margin:0 0 15px}
+.art-lead{white-space:pre-wrap;text-indent:2em}
+.art-lead button{display:block;margin-top:6px;font:13px var(--sans);color:var(--focus);cursor:pointer}
+.art-lead+.line{display:none}
+dialog.wide .dialog-body:has(.static-art){overflow:auto}
+dialog.wide .static-art{min-width:680px}
