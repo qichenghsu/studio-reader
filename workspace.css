@@ -887,8 +887,10 @@ dialog.wide .static-art{min-width:680px}
 #toc :is(td,th){padding:0;font-weight:500;text-align:center;font-size:13px}
 #toc tr>:first-child{text-align:left}
 #toc tr>:nth-child(2){width:34px;color:#924300}
-#toc tr>:nth-child(3){width:38px;color:#174e8b}
-#toc tr>:nth-child(4){width:46px;color:#17633c}
+#toc tr>:nth-child(3){width:34px;color:#ab2f45}
+#toc tr>:nth-child(4){width:34px;color:#174e8b}
+#toc tr>:nth-child(5){width:34px;color:#973455}
+#toc tr>:nth-child(6){width:34px;color:#17633c}
 #toc thead,#toc tfoot{position:sticky;z-index:2;background:var(--sidebar,#fafafa)}
 #toc thead{top:0}
 #toc tfoot{bottom:0}
@@ -901,9 +903,10 @@ dialog.wide .static-art{min-width:680px}
 #toc tbody tr:has([aria-current]) td{font-weight:700}
 #aside #toc button{width:100%;max-width:none;justify-content:flex-start;padding:8px 4px 8px 6px;gap:5px;font-size:13px}
 #toc .toc-name{white-space:normal;text-overflow:clip;overflow:visible;text-wrap:balance}
-#statsRule{padding:10px 6px;font:12px/1.6 var(--ui);color:var(--muted)}
+#statsRule{padding:10px 6px;font:12px/1.7 var(--ui);color:var(--subtle)}
+#statsRule span{display:block}
 @media(min-width:1152px){
- #aside{--toc-width:clamp(234px,18vw,272px)}
+ #aside{--toc-width:clamp(277px,20vw,314px)}
 }
 @media(max-width:1151px){
  #aside #statsToggle{display:flex;justify-content:center;align-items:center;padding:5px;width:48px;min-height:36px;font-size:13px;font-weight:600;z-index:22;transition:none}

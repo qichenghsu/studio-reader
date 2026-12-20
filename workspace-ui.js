@@ -3062,8 +3062,149 @@ globalThis.StudioRemote=(()=>{
 })();
 
 ;
+// Pure read model. Pass the matching /api/book chapter, /api/chapters/:id
+// snapshot and authenticated session.user. Never infer a vote from a comment.
+// Missing entries mean ineligible or unverified. Only a non-null commentSeq
+// on an eligible item is evidence of this reviewer's current-round comment.
+globalThis.StudioCommentReview=(()=>{
+ 'use strict';
+ const list=Array.isArray;
+ const nonempty=s=>typeof s==='string'&&!!s.trim();
+ function current(chapter,state,user){
+  const result=new Map();
+  const round=user?.role==='first'?1:user?.role==='second'?2:0;
+  if(!round||!nonempty(user?.id)||!list(user.roles)||!user.roles.includes(round))return result;
+  return collect(chapter,state,user.id,round);
+ }
+ // Shared work queue uses the server-assigned role at posting time, not
+ // the identity of the user currently viewing the chapter.
+ function collect(chapter,state,actorId=null,onlyRound=0){
+  const result=new Map();
+  const {version,events,rows,review}=state||{};
+  if(
+     !nonempty(chapter?.id)||!list(chapter.rows)||!list(rows)||rows.length!==chapter.rows.length||
+     !list(events)||version!==events.length||review?.version!==1||
+     !list(review.pending)||!list(review.decisions)||!list(chapter.suggestions)||!list(chapter.figures)||
+     (review.conflicts!=null&&!list(review.conflicts))||
+     (state.chapter!=null&&state.chapter!==chapter.id))return result;
+  if([review.pending,review.decisions,chapter.suggestions,chapter.figures,review.conflicts||[]]
+   .some(group=>group.some(item=>!nonempty(item?.id))||
+    new Set(group.map(item=>item.id)).size!==group.length))return result;
+  // The server appends exactly one event per revision. Gaps and conflicting
+  // duplicate sequences cannot establish the most recent revision.
+  if(events.some((e,i)=>e?.seq!==i+1||e.version!==e.seq||
+      (e.chapter!=null&&e.chapter!==chapter.id)))return result;
+  const blocked=new Set((review.conflicts||[]).map(d=>d.id));
+  const decisions=new Map(review.decisions.map(d=>[d.id,d]));
+  const pending=new Map(review.pending.map(p=>[p.id,p]));
+  const textRows=new Map(),sources=new Map(),seen=new Set();
+  function include(p,figure){
+   const {id,k}=p;
+   if(seen.has(id))return blocked.add(id);
+   seen.add(id);
+   if(!nonempty(id)||blocked.has(id)||!Number.isInteger(k)||typeof rows[k]!=='string')return;
+   const d=decisions.get(id);
+   if(d&&(d.k!==k||d.status!=='firstAccepted'||d.round!==1))return;
+   const round=d?2:1;
+   if(onlyRound&&round!==onlyRound)return;
+   if(!figure){
+    const live=pending.get(id);
+    if(!live||live.k!==k||live.round!==round||typeof live.after!=='string'||
+       typeof p.after!=='string'||typeof p.before!=='string'||
+       !Number.isInteger(live.start)||live.start<0||!rows[k].startsWith(live.after,live.start))return;
+    if(!textRows.has(k))textRows.set(k,[]);
+    textRows.get(k).push(id);
+   }
+   sources.set(id,p);
+   result.set(id,{k,figure,round,revisionSeq:0,commentSeq:null});
+  }
+  chapter.suggestions.forEach(p=>include(p,false));
+  chapter.figures.forEach(p=>include(p,true));
+  const firstPass=new Map(),fragments=new Map();
+  function reset(id,seq){
+   const item=result.get(id);
+   if(!item)return;
+   item.revisionSeq=seq;
+   item.commentSeq=null;
+  }
+  // Track the surviving proposal through hand edits on its row. External
+  // typing shifts an anchor without changing the suggestion. Reuse the
+  // editor's residual-change rules on a separate, one-row scratch model.
+  function edit(e){
+   for(const id of textRows.get(e.k)||[]){
+    const item=result.get(id);
+    if(!item||e.seq<=item.revisionSeq)continue;
+    const p=fragments.get(id)||sources.get(id);
+    const start=typeof e.before==='string'&&p.after?e.before.indexOf(p.after):-1;
+    if(start<0||start!==e.before.lastIndexOf(p.after)||typeof e.text!=='string'){
+     reset(id,e.seq);fragments.delete(id);continue;
+    }
+    const scratch={rows:[{a:e.before,b:e.before,j:0}],suggestions:[]};
+    const entry={...p,k:0,start,round:1};
+    StudioReview.init(scratch,{version:1,pending:[entry],texts:{0:e.before}});
+    StudioReview.edit(scratch,0,e.text);
+    const next=StudioReview.pending(scratch)[0];
+    if(!next||next.before!==p.before||next.after!==p.after)reset(id,e.seq);
+    if(next)fragments.set(id,next);
+    else fragments.delete(id);
+   }
+  }
+  // Index content revisions first. Notes, comments and activity on other
+  // items in the same row do not advance an item's revision.
+  for(let i=events.length-1;i>=0;i--){
+   const e=events[i];
+   if(e.kind!=='proposal')continue;
+   if(e.action==='notes-apply')continue;
+   if(e.action==='art-attach'&&list(e.figureIds)){
+    for(const id of e.figureIds)if(result.get(id)?.revisionSeq===0)reset(id,e.seq);
+   }else if(e.action==='batch'&&list(e.changes)){
+    for(const change of e.changes){
+     if(!nonempty(change?.id))return new Map();
+     const p=sources.get(change.id);
+     if(!p||result.get(change.id).revisionSeq)continue;
+     if(change.k!==p.k){blocked.add(p.id);continue}
+     if(change.action==='withdraw'){blocked.add(p.id);continue}
+     const old=change.previous;
+     if(change.action==='revise'&&old?.id===p.id&&old.k===p.k&&
+        typeof p.before==='string'&&typeof p.after==='string'&&
+        old.before===p.before&&old.after===p.after)continue;
+     reset(p.id,e.seq);
+    }
+   }else if(nonempty(e.id)){
+    if(result.get(e.id)?.revisionSeq===0)reset(e.id,e.seq);
+   }else return new Map();
+  }
+  for(const e of events){
+   if(e.kind==='proposal'||e.kind==='selection')continue;
+   if(e.kind==='edit'){
+    if(!Number.isInteger(e.k))return new Map();
+    edit(e);continue
+   }
+   if(e.kind!=='comment'&&e.kind!=='review')return new Map();
+   const item=result.get(e.id);
+   if(!item||item.k!==e.k)continue;
+   if(e.kind==='review'){
+    // A replacement can preserve a formal first pass. Require evidence
+    // both of that pass and of a comment after the latest content change.
+    if(e.round===1&&e.accept===true)firstPass.set(e.id,e.seq);
+    else firstPass.delete(e.id);
+    item.commentSeq=null;
+    continue
+   }
+   if(e.seq<=item.revisionSeq||e.posted!==true||e.replyTo!=null||e.editSeq!=null||!nonempty(e.text)||
+      !nonempty(e.actor?.id)||(actorId&&e.actor.id!==actorId)||e.round!==item.round)continue;
+   if(item.round===2&&!firstPass.has(e.id))continue;
+   item.commentSeq=e.seq;
+  }
+  for(const id of blocked)result.delete(id);
+  return result
+ }
+ return Object.freeze({current,queue:(chapter,state)=>collect(chapter,state)})
+})();
+
+;
 // Count review IDs, not changed rows, highlights, people or history events.
-function chapterCounts(c){
+function chapterCounts(c,state){
  const items=new Map(),blocked=new Set(StudioReview.conflicts(c).map(x=>x.id));
  const figures=new Set((c.figures||[]).map(f=>f.id));
  for(const p of StudioReview.pending(c))items.set(p.id,p.round===2?1:0);
@@ -3075,31 +3216,36 @@ function chapterCounts(c){
   const stage=['pending','firstAccepted','accepted'].indexOf(StudioReview.figureStatus(c,id));
   if(stage>=0)items.set(id,stage);
  }
- const counts=[0,0,0];
- for(const [id,stage] of items)if(!blocked.has(id))counts[stage]++;
+ const comments=StudioCommentReview.queue(c,state);
+ const counts=[0,0,0,0,0];
+ for(const [id,stage] of items)if(!blocked.has(id)){
+  const entry=comments.get(id);
+  const todo=stage<2&&entry?.round===stage+1&&entry.commentSeq!=null;
+  counts[2*stage+(todo?1:0)]++;
+ }
  return counts
 }
 
 function mountDirectory(chapters,session){
- const labels=['待审','一审通过','二审已确认'];
+ const labels=['待审核','一审需改','一审通过','二审需改','二审通过'];
  const nav=$('toc'),toggle=$('statsToggle'),compact=matchMedia('(max-width:1151px)');
  const controller=new AbortController(),{signal}=controller;
  const rows=new Map(),table=document.createElement('table');
  table.setAttribute('aria-label','各章审阅进度');
  table.setAttribute('aria-describedby','statsRule');
- table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col">待审</th><th scope="col">一审<br>通过</th><th scope="col">二审<br>已确认</th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td><td></td><td></td></tr></tfoot>';
+ table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col">待<br>审核</th><th scope="col">一审<br>需改</th><th scope="col">一审<br>通过</th><th scope="col">二审<br>需改</th><th scope="col">二审<br>通过</th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td><td></td><td></td><td></td><td></td></tr></tfoot>';
  const total=table.tFoot.rows[0],body=table.tBodies[0];
  const rule=document.createElement('div');
  rule.id='statsRule';
- rule.textContent='文字建议和插图每项计一次。退回、撤销、冲突、手改和评论不计。';
+ rule.innerHTML='<span>一审看「待审核」</span><span>修改人看「一审需改」和「二审需改」</span><span>二审看「一审通过」</span>';
  function put(tr,values){
-  for(let i=0;i<3;i++){
+  for(let i=0;i<labels.length;i++){
    const text=values?String(values[i]):'—';
    if(tr.cells[i+1].textContent!==text)tr.cells[i+1].textContent=text;
   }
  }
  function display(){
-  const sums=[0,0,0];
+  const sums=[0,0,0,0,0];
   let failed=0,loaded=0;
   for(const [c,item] of rows){
    const {tr,button,error}=item,counts=error?null:item.counts;
@@ -3142,7 +3288,7 @@ function mountDirectory(chapters,session){
  compact.addEventListener('change',()=>expand(false),{signal});
  for(const c of chapters){
   const tr=body.insertRow(),button=chapterButton(c);
-  tr.innerHTML='<th scope="row"></th><td></td><td></td><td></td>';
+  tr.innerHTML='<th scope="row"></th><td></td><td></td><td></td><td></td><td></td>';
   button.querySelector('em').remove();
   tr.cells[0].append(button);
   tr.onclick=e=>{
@@ -3185,7 +3331,7 @@ function mountDirectory(chapters,session){
    StudioReview.init(model,state.review)
   }
   item.version=state.version;
-  item.counts=chapterCounts(model);
+  item.counts=chapterCounts(model,state);
   item.error=false;
   display()
  }
@@ -3769,7 +3915,17 @@ function paragraphMarks(row,analysis){
  }
  if(!ids.size)return analysis;
  const left=analysis.left.filter(r=>!ids.has(r.id)),right=analysis.right.filter(r=>!ids.has(r.id));
- const heads=[];
+ const heads=[],originalHeads=[];
+ function headEnd(text,start){
+  let to=start,count=0;
+  for(const ch of text.slice(start)){
+   if(/[\r\n\u2028\u2029]/u.test(ch))break;
+   to+=ch.length;
+   if(!/\s/u.test(ch))count++;
+   if(count===6||/[。！？!?；;…｡．.]/u.test(ch))break;
+  }
+  return to
+ }
  for(const op of ops){
   if(!ids.has(op.id))continue;
   const {id,source,stage}=op;
@@ -3783,25 +3939,32 @@ function paragraphMarks(row,analysis){
     if(start>pos)right.push({id,source,stage,from:pos,to:start});
     pos=start+br[0].length;
     // Read beyond the proposal when it ends with the inserted newline.
-    let to=pos,count=0;
-    for(const ch of row.b.slice(pos)){
-     if(/[\r\n\u2028\u2029]/u.test(ch))break;
-     to+=ch.length;
-     if(!/\s/u.test(ch))count++;
-     if(count===6||/[。！？!?；;…｡．.]/u.test(ch))break;
-    }
+    const to=headEnd(row.b,pos);
     heads.push({id,source,stage,from:start,to});
+    // The equal run after a changed comma or inserted prefix starts at
+    // toA/toB. Never search for repeated words or insert an original LF.
+    const from=op.fromA+d.toA;
+    if(to>end&&row.a[from]===row.b[end]&&from<row.a.length){
+     const stop=headEnd(row.a,from);
+     if(stop>from)originalHeads.push({id,source,stage,from,to:stop});
+    }
    }
    if(pos<end||b===end)right.push({id,source,stage,from:pos,to:end});
   }
  }
  // A head must not mask an actual edit or a different reviewer's colour.
- for(const head of heads){
-  for(const mark of right){
-   if(mark.from>head.from&&mark.from<head.to)head.to=mark.from;
+ function addHeads(target,starts){
+  // Later heads bound earlier ones even when the original had no LF.
+  for(const head of starts.sort((a,b)=>b.from-a.from)){
+   if(target.some(m=>m.from<=head.from&&m.to>head.from))continue;
+   for(const mark of target){
+    if(mark.from>head.from&&mark.from<head.to)head.to=mark.from;
+   }
+   target.push(head);
   }
-  right.push(head);
  }
+ addHeads(left,originalHeads);
+ addHeads(right,heads);
  const byStart=(a,b)=>a.from-b.from;
  return {...analysis,left:left.sort(byStart),right:right.sort(byStart)};
 }
