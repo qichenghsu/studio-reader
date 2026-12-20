@@ -204,6 +204,12 @@ globalThis.StudioReview = (() => {
         s.pending.push(p);
       }
     }
+    for(const p of list(c.suggestions)){
+      if(!p.requiresFigure||decision(c,p.requiresFigure)!=='rejected')continue;
+      seen.add(p.id);
+      const active=s.pending.find(q=>q.id===p.id);
+      if(active&&undoPreview(c,s,active))s.pending.splice(s.pending.indexOf(active),1);
+    }
     const baseline=confirmed(c);
     // Rebase against the same user draft first, then place proposals in
     // order. This also disambiguates repeated phrases in the same paragraph.
@@ -257,6 +263,45 @@ globalThis.StudioReview = (() => {
     return pending(c);
   }
 
+  // Layout links use stable IDs from the book. Neither side casts a vote for
+  // its partner. A rejected partner makes the substitution inapplicable.
+  const decision=(c,id)=>states.get(c)?.decisions.find(d=>d.id===id)?.status;
+  const carrier=(c,id)=>list(c.suggestions).find(p=>p.requiresFigure===id);
+  function joins(c,approved=false){
+    const s=states.get(c);
+    return list(c.suggestions).filter(p=>p.joinNext===p.k+1&&c.rows[p.joinNext]?.j!=null&&
+      (decision(c,p.id)==='accepted'||(!approved&&s?.pending.some(q=>q.id===p.id))));
+  }
+  function linkedText(c,p,value){
+    // Only the omitted tail belongs to the figure. Preserve edits before the
+    // introduction and after a leading diagram, including an empty replacement.
+    const full=p.fallbackAfter;
+    if(typeof full!=='string'||!full.startsWith(p.after))return null;
+    const tail=full.slice(p.after.length);
+    if(!tail||value.includes(tail)||value.includes(p.before))return value;
+    const expected=cut(p.base,p.start,p.before.length,p.after);
+    const offset=p.start+p.after.length;
+    let at=translate(offset,0,changes(expected,value));
+    if(at===null){
+      if(offset===0)at=0;
+      else if(offset===expected.length)at=value.length;
+      else return null;
+    }
+    return cut(value,at,0,tail);
+  }
+  function plainText(c,k,value){
+    const p=list(c.suggestions).find(p=>p.k===k&&p.requiresFigure);
+    if(!p||decision(c,p.requiresFigure)==='rejected'||decision(c,p.id)==='rejected')return value;
+    if(states.get(c)?.pending.some(q=>q.id===p.id))return value;
+    return linkedText(c,p,value)??value;
+  }
+  function undoPreview(c,s,p){
+    const row=c.rows[p.k];
+    if(!row.b.startsWith(p.after,p.start))return false;
+    row.b=cut(row.b,p.start,p.after.length,p.before);
+    for(const q of s.pending.slice(s.pending.indexOf(p)+1))if(q.k===p.k)q.start+=p.before.length-p.after.length;
+    return true;
+  }
   function decide(c,id,accept,round=1) {
     const s=states.get(c),index=s?.pending.findIndex(p=>p.id===id)??-1;
     if(index<0 || !validVote(accept,round))return false;
@@ -267,23 +312,19 @@ globalThis.StudioReview = (() => {
       p.round=2;
       return true;
     }
-    if(!accept) {
-      row.b=cut(row.b,p.start,p.after.length,p.before);
-      for(let i=index+1;i<s.pending.length;i++) {
-        const q=s.pending[i];
-        if(q.k===p.k)q.start+=p.before.length-p.after.length;
-      }
-    }
+    if(!accept&&!undoPreview(c,s,p))return false;
     s.pending.splice(index,1);
     record(s,p,accept?'accepted':'rejected',round);
     return true;
   }
 
-  // Figures use the same decisions but never change the manuscript or
-  // participate in text offsets, even when anchored to the same paragraph.
+  // A rejected text replacement restores its original wording. Its associated
+  // illustration stays in history, but is no longer a second rendering of it.
   function figureStatus(c,id) {
     const figure=list(c.figures).find(f=>f.id===id);
     if(!figure)return null;
+    const linked=carrier(c,id);
+    if(linked&&decision(c,linked.id)==='rejected')return 'inactive';
     return states.get(c)?.decisions.find(d=>d.id===id && d.k===figure.k)?.status||'pending';
   }
   function decideFigure(c,id,accept,round=1) {
@@ -291,6 +332,19 @@ globalThis.StudioReview = (() => {
     if(!s || !figure || !validVote(accept,round))return false;
     const current=figureStatus(c,id);
     if(!((round===1 && current==='pending') || (round===2 && forSecond(current))))return false;
+    const linked=carrier(c,id);
+    if(!accept&&linked){
+      const pending=s.pending.find(q=>q.id===linked.id);
+      if(pending){
+        if(!undoPreview(c,s,pending))return false;
+        s.pending.splice(s.pending.indexOf(pending),1);
+      }else if(['accepted','manual'].includes(decision(c,linked.id))){
+        const row=c.rows[linked.k];
+        const restored=linkedText(c,linked,row.b);
+        if(restored===null)return false;
+        row.b=restored;
+      }
+    }
     record(s,figure,accept==='discuss'?'discussion':accept?(round===1?'firstAccepted':'accepted'):'rejected',round);
     return true;
   }
@@ -435,7 +489,7 @@ globalThis.StudioReview = (() => {
     return copy(spans);
   }
 
-  return {init,edit,restore,diff,changes,decide,confirmed,committed,pending,snapshot,conflicts,
+  return {init,edit,restore,diff,changes,decide,confirmed,joins,plainText,committed,pending,snapshot,conflicts,
     figureStatus,decideFigure,comment,comments};
 })();
 
@@ -1400,6 +1454,17 @@ const StaticArt=(()=>{
    return wrap
   }catch{return null}
  }
+ function replacement(fig){
+  const link=ch?.suggestions?.find(p=>p.requiresFigure===fig.id);
+  if(!link)return null;
+  const art=draw(fig);
+  if(art)return art;
+  if(!fig.art&&Array.isArray(fig.items)&&fig.items.length&&fig.items.every(i=>i?.label&&i.text))return null;
+  const fallback=document.createElement('figure');
+  fallback.className='book-figure figure-fallback';
+  fallback.textContent=link.fallbackAfter.slice(link.after.length);
+  return fallback;
+ }
  function place(row,slot,fig,c){
   const line=row.querySelector('.line');
   if(slot.querySelector('.static-art')){
@@ -1426,7 +1491,7 @@ const StaticArt=(()=>{
   const preview=row.querySelector('.art-lead');
   if(preview){preview.remove();align()}
  }
- return {draw,place,reveal}
+ return {draw,place,reveal,replacement}
 })();
 
 ;
@@ -1440,7 +1505,7 @@ globalThis.StudioFigures=(()=>{
   if(text!=null)el.textContent=text;
   return el
  }
- function render(fig){const art=StaticArt.draw(fig);if(art)return art;const {title,layout,items}=fig;
+ function render(fig){const art=StaticArt.replacement(fig)||StaticArt.draw(fig);if(art)return art;const {title,layout,items}=fig;
   const type=['grid','pair','trio','rows'].includes(layout)?layout:'rows';
   const four=type==='grid'&&items.length===4;
   const figure=node('figure','book-figure bf-'+type+(four?' bf-four':''));
@@ -1546,6 +1611,16 @@ globalThis.StudioSelection=(()=>{
    if(typeof contextBefore!=='string'||typeof contextAfter!=='string')return null;
    const quote=flat(note.quote);
    if(!quote)return null;
+   // A definition replaced by a figure can still be cited verbatim in
+   // the original. Keep the event and quote intact and disclose the new side.
+   if(side==='b'&&k===endK){
+     const a=line(ch,k,'a'),at=a.indexOf(quote);
+     const link=ch.suggestions?.find(p=>p.k===k&&p.requiresFigure&&p.base===a&&
+       typeof p.fallbackAfter==='string'&&p.fallbackAfter.startsWith(p.after)&&
+       flat(p.fallbackAfter.slice(p.after.length)).includes(quote)&&at>=p.start&&at+quote.length<=p.start+p.before.length);
+     if(link&&at>=0&&at===a.lastIndexOf(quote)&&!flat(line(ch,k,'b')).includes(quote))
+       return {side:'a',k,endK,start:at,end:at+quote.length,quote:note.quote,originalReference:true};
+   }
    const left=flat(contextBefore),right=flat(contextAfter);
    const first=flattened(line(ch,k,side)),last=k===endK?first:flattened(line(ch,endK,side));
    const full=ch.rows.slice(k,endK+1).map(r=>flat(r[side]??'')).join('');
@@ -1766,6 +1841,7 @@ globalThis.StudioSelection=(()=>{
    const warn=element('p','sc-stale','原句已变动或位置不明确，保留原引用。');
    function sync(){
      const pos=resolve(ch,note);
+     source.textContent=location(note)+(pos?.originalReference?' · 原文对照':'');
      warn.hidden=!!pos;
      item.tabIndex=pos?0:-1;
      item.classList.toggle('sc-unlinked',!pos);
@@ -2798,10 +2874,11 @@ globalThis.StudioDetails = (() => {
       const {k,id,ops,figure,manual}=item;
       const proposal=figure||proposals.get(id);
       const decision=decisions.get(id);
-      const state=figure?StudioReview.figureStatus(chapter,id):decision?.status;
+      const inactive=proposal?.requiresFigure&&decisions.get(proposal.requiresFigure)?.status==='rejected';
+      const state=inactive?'inactive':figure?StudioReview.figureStatus(chapter,id):decision?.status;
       const stage=item.round=figure?(state==='pending'?1:['firstAccepted','discussion'].includes(state)?2:null):pending.get(id);
       item.second=stage===2||decision?.round===2;
-      const rejected=item.rejected=state==='rejected';
+      const rejected=item.rejected=state==='rejected'||state==='inactive';
       const kind=rejected?'rejected':stage?'assistant':'manual';
       const card=item.card=node('article','md-change md-'+kind);
       card.dataset.slot='card';card.dataset.k=String(k);card.dataset.kind=item.tab;card.dataset.id=id;
@@ -2810,7 +2887,7 @@ globalThis.StudioDetails = (() => {
       if(!figure&&!rejected)card.dataset.stage=manual?manual.stage:
         stage===1?'pending':stage===2?'first':'second';
       const bar=node('div','md-bar');
-      const label=state==='discussion'?'待讨论 · 待二审':stage===2?'一审通过，待二审':stage===1?'待一审':
+      const label=state==='inactive'?(figure?'正文已恢复':'已恢复完整正文'):state==='discussion'?'待讨论 · 待二审':stage===2?'一审通过，待二审':stage===1?'待一审':
         rejected?(decision?.round===2?'二审不同意':decision?.round===1?'一审不同意':'已撤回'):
         manual?'手改':decision?.round===2?(activeRole?'二审已确认':'两审通过'):'已同意';
       const status=state==='discussion'?label:{pending:'待审',first:'一审通过',second:'二审已确认'}[card.dataset.stage];
@@ -3021,7 +3098,7 @@ globalThis.StudioDetails = (() => {
         }
         for(const p of proposals.values()){
           if(p.k!==i||next.some(item=>item.id===p.id))continue;
-          if(['accepted','rejected'].includes(decisions.get(p.id)?.status))
+          if(['accepted','rejected'].includes(decisions.get(p.id)?.status)||decisions.get(p.requiresFigure)?.status==='rejected')
             include({k:i,id:p.id,fromA:p.start,fromB:p.start,ops:[p]},'content','text:'+p.id,p.start);
         }
         for(const figure of c.figures||[])if(figure.k===i)
@@ -3314,6 +3391,7 @@ globalThis.StudioCommentReview=(()=>{
    if(seen.has(id))return blocked.add(id);
    seen.add(id);
    if(!nonempty(id)||blocked.has(id)||!Number.isInteger(k)||typeof rows[k]!=='string')return;
+   if(figure&&chapter.suggestions.some(q=>q.requiresFigure===id&&decisions.get(q.id)?.status==='rejected'))return;
    const d=decisions.get(id);
    if(d&&(d.k!==k||!['firstAccepted','discussion'].includes(d.status)||d.round!==1))return;
    const round=d?2:1;
@@ -3373,6 +3451,22 @@ globalThis.StudioCommentReview=(()=>{
       (ids.includes(e.id)||e.figureIds?.some(id=>ids.includes(id))||e.changes?.some(x=>ids.includes(x.id)))))continue;
    undone.add(op.seq);undone.add(rollback.seq);
    intervals.push({ids,start:op.seq,end:rollback.seq});
+  }
+  // Reversing a complete batch restores the previous feedback only when
+  // no edit, vote, comment or unrelated proposal intervened.
+  for(const rollback of events){
+   if(rollback.kind!=='proposal'||rollback.action!=='batch'||rollback.operation!=='rollback')continue;
+   const op=events[rollback.rollbackOf-1];
+   if(!op||op.seq!==rollback.rollbackOf||op.seq>=rollback.seq||op.kind!=='proposal'||
+      op.action!=='batch'||op.operation!=='apply'||undone.has(op.seq)||
+      !list(op.changes)||!list(rollback.changes)||op.changes.length!==rollback.changes.length)continue;
+   const gap=events.slice(op.seq,rollback.seq-1);
+   if(gap.length&&!(gap.length===2&&gap[0].action==='art-attach'&&gap[1].rollbackOf===gap[0].seq&&
+      gap.every(e=>undone.has(e.seq))))continue;
+   const keys=new Map(op.changes.map(x=>[x?.id,x?.k]));
+   if(keys.size!==op.changes.length||!rollback.changes.every(x=>nonempty(x?.id)&&Number.isInteger(x.k)&&
+      keys.get(x.id)===x.k&&keys.delete(x.id)))continue;
+   undone.add(op.seq);undone.add(rollback.seq);
   }
   // Index content revisions first. Notes, comments and activity on other
   // items in the same row do not advance an item's revision.
@@ -3709,10 +3803,10 @@ let book=[],ch,token,folder,changes=false,sync=true,reading=l,prefs={size:18,fon
 prefs.highlight=true;
 const changed=(x,k,c=ch)=>x.a!==x.b||x.pa!==x.pb||StudioReview.pending(c).some(item=>item.k===k);
 function visibleFigures(c){
- return (c.figures||[]).filter(fig=>StudioReview.figureStatus(c,fig.id)!=='rejected')
+ return (c.figures||[]).filter(fig=>!['rejected','inactive'].includes(StudioReview.figureStatus(c,fig.id)))
 }
 function inFilter(x,k,c=ch){
- return changed(x,k,c)||visibleFigures(c).some(fig=>fig.k===k)
+ return StudioReview.joins(c).some(p=>p.joinNext===k)||changed(x,k,c)||visibleFigures(c).some(fig=>fig.k===k)
 }
 function count(c){
  const affected=new Set(StudioReview.pending(c).map(item=>item.k));
@@ -3779,7 +3873,7 @@ function updateStats(){
  // draft as a new paragraph, even while the user is on an empty last line.
  const paragraphs=ch.rows.reduce((total,row,k)=>k&&row.j!==null?
   total+row.b.split(/\r\n?|[\n\u2028\u2029]/u).length:total,0);
- $('paragraphCount').textContent='修改稿 '+paragraphs+' 段';
+ $('paragraphCount').textContent='修改稿 '+(paragraphs-StudioReview.joins(ch).length)+' 段';
  for(const [id,key] of [['leftCount','a'],['rightCount','b']]){
   $(id).textContent=ch.rows.reduce((s,row)=>s+[...row[key].replace(/\s/g,'')].length,0).toLocaleString('en-US')+' 字'
  }
@@ -3930,13 +4024,14 @@ function drawChapter(c,pos){
   html[0]+=renderLine(x,k,false,analyses[k]);html[1]+=renderLine(x,k,true,analyses[k]);
  });
  l.innerHTML=html[0];r.innerHTML=html[1];$('empty').hidden=Boolean(html[0]);
- for(const fig of visibleFigures(c))insertFigure(fig);
+ for(const fig of visibleFigures(c))insertFigure(fig);joinRecords(c);
  detailPanel.update(c,analyses);
  const p=pos||positions[c.id+changes]||[0,0];
  align();l.scrollTop=p[0];r.scrollTop=p[1];progress();
 }
 function sizePair(left,right){
  left.style.minHeight=right.style.minHeight='';
+ if(right.closest('.joined-records')){align();return}
  if(!mobile.matches&&sync){
   const h=Math.ceil(Math.max(left.getBoundingClientRect().height,right.getBoundingClientRect().height));
   left.style.minHeight=right.style.minHeight=h+'px';
@@ -4077,19 +4172,21 @@ $('leftName').onclick=()=>showSide(false);$('rightName').onclick=()=>showSide(tr
 function chapterText(c){
  const input=document.activeElement, live=r.contains(input)&&input.tagName==='TEXTAREA';
  const index=live?Number(input.closest('.row').dataset.row):-1;
- const approved=StudioReview.confirmed(c),pending=StudioReview.pending(c);
+ const approved=StudioReview.confirmed(c),pending=StudioReview.pending(c),joined=new Set(StudioReview.joins(c,true).map(p=>p.joinNext));
  const lines=[];
  // Do not copy visual paragraph indents.
  const bodyStart=/^[\s\u200B\u2060\uFEFF]+/u;
  c.rows.forEach((row,k)=>{
   if(k===0||row.j===null)return; // The title is a separate row, even if edited.
   const value=k===index&&!pending.some(item=>item.k===k)?StudioLines.value(input.closest('.passage')):approved[k];
-  let prefix=row.pb;
-  for(const line of value.split(/\r\n?|[\n\u2028\u2029]/u)){
+  let prefix=row.pb,continuation=joined.has(k);
+  for(const line of StudioReview.plainText(c,k,value).split(/\r\n?|[\n\u2028\u2029]/u)){
    const text=line.replace(bodyStart,'');
    if(!text)continue;
    // Spacing after a list marker is internal, not a paragraph indent.
-   lines.push(prefix?prefix+line:text);
+   if(continuation&&lines.length)lines[lines.length-1]+=text;
+   else lines.push(prefix?prefix+line:text);
+   continuation=false;
    prefix='';
   }
  });
@@ -4419,3 +4516,28 @@ window.closeStudio=()=>{
  live=false;directory?.dispose();selectionPanel?.dispose();remote?.dispose();recovery=[];book=[];ch=null;analyses=[];
  document.body.replaceChildren();
 };
+
+// Keep the two authenticated records and their native editors independent.
+// Reading mode flows their mirrors together; the source pane stays unchanged.
+function joinRecords(c){
+ for(const {k,joinNext} of StudioReview.joins(c)){
+  const pairs=[l,r].map(pane=>[k,joinNext].map(i=>pane.querySelector('[data-row="'+i+'"]')));
+  if(!pairs.every(([a,b])=>a&&b&&a.nextElementSibling===b))continue;
+  for(const [a,b] of pairs){
+   const group=document.createElement('div');
+   group.className='joined-records';
+   a.before(group);group.append(a,b);
+   if(!r.contains(group))continue;
+   const toggle=document.createElement('button');
+   toggle.type='button';toggle.className='join-edit';
+   const set=open=>{
+    group.classList.toggle('join-reading',!open);
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.textContent=open?'返回连读':'编辑这两段';
+    for(const mirror of group.querySelectorAll('.le-mirror'))mirror.setAttribute('aria-hidden',String(open));
+   };
+   toggle.onclick=()=>{set(group.classList.contains('join-reading'));align()};
+   group.append(toggle);set(false);
+  }
+ }
+}

@@ -980,3 +980,13 @@ body.details-narrow #detailPanel .md-scroll{grid-area:2/1/3/-1}
 @media(max-width:560px){
  body.details-narrow #detailPanel{grid-template-rows:auto minmax(0,1fr)}
 }
+
+.join-reading{position:relative;max-width:calc(var(--measure) + var(--gutter) * 2);margin:auto;padding:10px var(--gutter) 10px calc(var(--gutter) + 11px);font:400 var(--size)/var(--space) var(--reading);text-align:justify;line-break:strict}
+.join-reading>.row,.join-reading .line,.join-reading .passage,.join-reading .le-mirror{display:inline;padding:0;margin:0;position:static;box-shadow:none!important}
+.join-reading .row:first-child .num{top:10px}
+.join-reading .row+.row .num,.join-reading .le-input,.join-reading .row+.row .le-indent:first-child{display:none}
+.join-reading .le-input+.le-mirror{color:inherit;user-select:text;pointer-events:auto}
+.join-reading .le-mirror:after{content:none}
+.join-edit{display:block;margin:4px 0 4px auto;font:12px/2 var(--ui);color:var(--subtle);padding:2px 7px}
+.join-edit:hover{background:var(--secondary)}
+.figure-fallback{white-space:pre-wrap;overflow-wrap:anywhere;font:400 var(--size)/var(--space) var(--reading)}
