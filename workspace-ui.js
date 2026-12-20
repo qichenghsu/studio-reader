@@ -1864,7 +1864,7 @@ globalThis.StudioSelection=(()=>{
    item.append(meta,source,quote,comment,warn);
    return {card:item,sync};
  }
- function mount({chapter,events,submit,onCards,showPanel,showSide}){
+ function mount({chapter,events,submit,onCards,showPanel,showSide,dock}){
    const trigger=element('button','sc-trigger');
    trigger.type='button';trigger.hidden=true;
    trigger.title='添加评论';
@@ -1880,10 +1880,13 @@ globalThis.StudioSelection=(()=>{
    cancel.type=send.type='button';
    buttons.append(cancel,send);
    editor.append(title,preview,field,error,buttons);
-   document.body.append(trigger,editor);
+   document.body.append(trigger);
    const listeners=new AbortController();
+   if(dock)dock.mount(editor,listeners.signal);
+   else document.body.append(editor);
    const listen=(node,type,fn,capture=false)=>node.addEventListener(type,fn,{signal:listeners.signal,capture});
    let current,selected,anchor,drag,custom,frame,marks=[],pending=false,timeout,focusCard;
+   let figure=null,markedImage=null;
    let cards=new Map();
    let composing=false,disposed=false;
    function clearMarks(){
@@ -1892,7 +1895,13 @@ globalThis.StudioSelection=(()=>{
      marks=[];
      focusCard?.removeAttribute('aria-current');focusCard=null;
    }
+   function markImage(image){
+     if(markedImage!==image)markedImage?.setAttribute('aria-pressed','false');
+     markedImage=image;
+     image?.setAttribute('aria-pressed','true');
+   }
    function hide(){
+     if(figure){markImage(null);figure=null}
      trigger.hidden=true;selected=null;custom=false;
    }
    function clear(){
@@ -1928,23 +1937,75 @@ globalThis.StudioSelection=(()=>{
      selected=pos;custom=isDrag;trigger.hidden=false;place(trigger,anchor);
    }
    function schedule(){
-     if(disposed||!editor.hidden||composing||drag||custom||!current)return;
+     if(disposed||figure||!editor.hidden||composing||drag||custom||!current)return;
      cancelAnimationFrame(frame);
      frame=requestAnimationFrame(()=>{
-       if(!drag&&!custom&&!disposed&&editor.hidden&&!composing&&document.activeElement!==trigger){
+       if(!figure&&!drag&&!custom&&!disposed&&editor.hidden&&!composing&&document.activeElement!==trigger){
          finish(fromDocument(current));
        }
      });
    }
+   function imageTarget(){
+     const slot=[...pane('b').querySelectorAll('.figure-slot')].find(s=>s.dataset.figureId===figure.id);
+     return slot?.querySelector('.book-figure');
+   }
+   function positionImage(){
+     const image=imageTarget();
+     markImage(image);
+     if(!editor.hidden)return;
+     if(!image)return hide();
+     const bounds=pane('b').getBoundingClientRect(),rect=image.getBoundingClientRect();
+     const top=Math.max(rect.top,bounds.top),bottom=Math.min(rect.bottom,bounds.bottom);
+     if(bottom<=top||!rect.width)return hide();
+     trigger.hidden=false;
+     trigger.style.left=Math.max(rect.left,rect.right-trigger.offsetWidth-6)+'px';
+     trigger.style.top=Math.max(top,Math.min(bottom-trigger.offsetHeight,top+6))+'px';
+   }
+   function pickFigure(fig,keyboard){
+     if(!dock||!current)return;
+     if(hasDraft()){dock.busy();focusDraft();return}
+     clear();
+     figure=fig;
+     positionImage();
+     if(keyboard&&!trigger.hidden)trigger.focus({preventScroll:true});
+   }
+   function validTarget(){
+     if(figure)return current.figures?.some(f=>f.id===figure.id&&f.k===figure.k)&&
+       !['inactive','rejected'].includes(StudioReview.figureStatus(current,figure.id));
+     return selected&&excerpt(current,selected)===selected.quote;
+   }
+   function refreshTarget(reveal=false){
+     if(!dock||editor.hidden)return;
+     clearMarks();
+     if(!validTarget())return;
+     if(figure)markImage(imageTarget());
+     else marks=paint(selected);
+     const el=figure?markedImage:marks[0];
+     if(!reveal||!el)return;
+     const panel=pane(figure?'b':selected.side),bounds=panel.getBoundingClientRect();
+     const rect=el.getBoundingClientRect();
+     if(rect.top<bounds.top||rect.bottom>bounds.bottom){
+       panel.scrollTop+=rect.top-bounds.top-Math.max(0,(bounds.height-rect.height)/2);
+     }
+   }
+   function focusDraft(){
+     if(editor.hidden)return;
+     if(dock){
+       dock.open(editor);
+       refreshTarget(true);
+     }else place(editor,anchor);
+     field.focus({preventScroll:true});
+   }
    function compose(){
-     if(!selected||!current||!editor.hidden)return;
-     if(excerpt(current,selected)!==selected.quote)return hide();
-     clearMarks();marks=paint(selected);
+     if(!current||!editor.hidden)return;
+     if(!validTarget())return hide();
+     clearMarks();
+     if(!dock)marks=paint(selected);
      trigger.hidden=true;editor.hidden=false;
-     title.textContent='添加评论 · '+location(selected);
-     preview.textContent=quoted(selected);
+     title.textContent='添加评论 · '+(figure?'第 '+figure.k+' 段 · 插图':location(selected));
+     preview.textContent=figure?'《'+figure.title+'》':quoted(selected);
      field.value='';send.disabled=true;
-     place(editor,anchor);field.focus({preventScroll:true});
+     focusDraft();
    }
    trigger.onmousedown=e=>e.preventDefault();
    trigger.onclick=compose;
@@ -1953,17 +2014,21 @@ globalThis.StudioSelection=(()=>{
    StudioDetails.commentKeys(field,()=>send.click());
    send.onclick=async()=>{
      const text=field.value.trim();
-     if(!text||!selected||pending||composing)return;
-     if(current!==chapter()||excerpt(current,selected)!==selected.quote){
-       error.textContent='所选文字已变动，请复制评论内容后重新选择。';return;
+     if(!text||(!selected&&!figure)||pending||composing)return;
+     if(current!==chapter()||!validTarget()){
+       error.textContent=figure?'插图已变动，请保留评论后重新选择。':'所选文字已变动，请复制评论内容后重新选择。';return;
      }
      const target=current;
      const previous=(events()||[]).reduce((n,e)=>e?.kind==='selection'?Math.max(n,e.seq||0):n,0);
      pending=true;send.disabled=cancel.disabled=field.readOnly=true;
      try{
-       if(!await submit({kind:'selection',...selected,text}))throw Error();
+       const fig=figure;
+       const payload=fig?{kind:'comment',posted:true,id:fig.id,k:fig.k,text}:{kind:'selection',...selected,text};
+       if(!await submit(payload))throw Error();
        if(disposed||target!==chapter())return;
-       clear();update();showPanel?.(previous);
+       clear();update();
+       if(fig)dock.sent(fig);
+       else showPanel?.(previous);
      }catch{
        if(target===chapter()){
          error.textContent='评论暂未提交，内容已保留。请检查状态后重试。';
@@ -1974,7 +2039,7 @@ globalThis.StudioSelection=(()=>{
      }
    };
    function jump(pos,item){
-     if(!editor.hidden){field.focus({preventScroll:true});return}
+     if(!editor.hidden){focusDraft();return}
      hide();clearMarks();
      showSide?.(pos.side);
      const p=passage(pos.side,pos.k);
@@ -1990,6 +2055,8 @@ globalThis.StudioSelection=(()=>{
      if(disposed)return;
      const ch=chapter();
      if(ch!==current){clear();cards.clear();current=ch}
+     if(figure)positionImage();
+     if(dock&&!editor.hidden)refreshTarget();
      if(selected&&excerpt(ch,selected)!==selected.quote){
        clearMarks();
        if(editor.hidden)hide();
@@ -2012,11 +2079,15 @@ globalThis.StudioSelection=(()=>{
    }
    listen(document,'keydown',e=>{
      if(e.isComposing||composing)return;
+     if(figure&&editor.hidden&&e.target===trigger&&['Enter',' '].includes(e.key))return;
      if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='m'&&editor.hidden&&current){
-       if(!custom)finish(fromDocument(current));
-       if(selected){e.preventDefault();compose()}
+       if(!figure&&!custom)finish(fromDocument(current));
+       if(figure||selected){e.preventDefault();compose()}
      }else if(e.key==='Escape'&&(!editor.hidden||!trigger.hidden)){
-       e.preventDefault();e.stopPropagation();if(!pending)clear();
+       if(dock&&!editor.hidden&&!editor.contains(e.target))return;
+       e.preventDefault();e.stopPropagation();
+       if(dock&&hasDraft()){field.blur();return}
+       if(!pending)clear();
      }else if(editor.contains(e.target)){
        if(e.target===field&&e.key==='Enter')return;
        e.stopPropagation();
@@ -2073,9 +2144,12 @@ globalThis.StudioSelection=(()=>{
    },true);
    listen(document,'pointercancel',()=>{if(drag){drag=null;clearMarks()}},true);
    listen(document,'scroll',e=>{
+     if(figure&&editor.hidden&&e.target===pane('b'))positionImage();
      if(editor.hidden&&!drag&&(e.target===pane('a')||e.target===pane('b'))&&selected)finish(selected,custom);
    },true);
    function resize(){
+     if(figure){positionImage();return}
+     if(dock&&!editor.hidden){refreshTarget(true);return}
      if(!editor.hidden)place(editor,anchor);
      else if(selected)finish(selected,custom);
      clearMarks();
@@ -2085,7 +2159,7 @@ globalThis.StudioSelection=(()=>{
    if(window.visualViewport)listen(window.visualViewport,'resize',resize);
    update();
    function hasDraft(){return !disposed&&!editor.hidden&&(pending||!!field.value.trim())}
-   return {update,hasDraft,selecting:()=>composing||custom||!editor.hidden,dispose(){disposed=true;listeners.abort();clear();cards.clear();trigger.remove();editor.remove()}};
+   return {update,hasDraft,pickFigure,focusDraft,selecting:()=>composing||custom||!editor.hidden,dispose(){disposed=true;listeners.abort();clear();cards.clear();trigger.remove();editor.remove()}};
  }
  return Object.freeze({mount,context,resolve,annotate});
 })();
@@ -2474,6 +2548,45 @@ collaborationCards.updateUnread=(chapter,items,tab,toggle,groupsByCard)=>{
     for(const e of entries)if(e.unread)observer.observe(e.text);
   });
 };
+
+
+// Shared reader only. The editor is outside the reconciled card list and
+// survives tab changes without becoming a review item or a second draft.
+const reviewComposer={
+  mount(editor,signal){
+    // The embedded reader shares the host's on-screen keyboard.
+    const viewport=window.parent.visualViewport;
+    const fit=()=>{
+      const height=viewport?.scale===1?Math.min(innerHeight,viewport.height):innerHeight;
+      $('workspace').style.setProperty('--comment-space',height+'px');
+      if(document.activeElement===editor.querySelector('textarea')){
+        const area=editor.parentElement;
+        const delta=document.activeElement.getBoundingClientRect().bottom-area.getBoundingClientRect().bottom;
+        if(delta>0)area.scrollTop+=delta+4;
+      }
+    };
+    viewport?.addEventListener('resize',fit,{signal});
+    window.addEventListener('resize',fit,{signal});
+    fit();
+    document.querySelector('#detailPanel .md-scroll').prepend(editor);
+    editor.setAttribute('role','group');
+  },
+  open(editor){
+    detailPanel.setOpen(true);
+    detailPanel.setTab('all');
+    editor.parentElement.scrollTop=0;
+  },
+  sent(fig){detailPanel.selectFigure(fig.k,fig.id)},
+  busy(){toast('请先提交或取消正在写的新评论。')}
+};
+async function submitAnnotation(payload){
+  const queued=payload.kind==='comment'?remote.post(payload):remote.selection(payload);
+  if(!queued)return false;
+  // The queue owns the input once accepted, including its idempotency key
+  // and conflict recovery. Do not enqueue a second copy after a failed flush.
+  if(!await remote.flush())toast('评论已保留在待同步输入中，请检查同步状态。');
+  return true;
+}
 
 ;
 /* Inline review uses the same sentence comparisons as the two reading panes. */
@@ -4055,7 +4168,7 @@ const detailPanel=StudioDetails.mount({
 });
 selectionPanel=StudioSelection.mount({
  chapter:()=>ch,onCards:detailPanel.setSelections,
- events:()=>ch?remote.events:[],submit:async payload=>{if(!remote.selection(payload))return false;await remote.flush();return true},
+ events:()=>ch?remote.events:[],submit:submitAnnotation,dock:reviewComposer,
  showPanel:detailPanel.showSelection,
  showSide:side=>{
   if(changes)filter(false);
@@ -4129,27 +4242,17 @@ function insertFigure(fig){
  image.setAttribute('aria-label','审阅插图《'+fig.title+'》');
  const controls=document.createElement('div');
  controls.className='figure-controls';
- function action(text,handler){
-  const button=document.createElement('button');
-  button.type='button';button.textContent=text;button.onclick=handler;
-  controls.append(button);
- }
  label.className='figure-status';controls.append(label);
- action('放大',()=>{
-  modal(fig.title,'');
-  dialog.classList.add('wide');
-  dialog.addEventListener('close',()=>dialog.classList.remove('wide'),{once:true});
-  dialog.querySelector('.dialog-body').append(StudioFigures.render(fig));
- });
- action('评论',()=>detailPanel.selectFigure(fig.k,fig.id,true));
  slot.append(controls,image);
  setFigureStatus(slot,fig);
- slot.onclick=e=>{
-  if(e.target.closest('button')||e.detail&&document.getSelection()?.isCollapsed===false)return;
-  detailPanel.selectFigure(fig.k,fig.id)
+ image.setAttribute('aria-label','选中插图《'+fig.title+'》并显示评论按钮');
+ image.setAttribute('aria-pressed','false');
+ image.onclick=e=>{
+  if(e.detail&&document.getSelection()?.isCollapsed===false)return;
+  selectionPanel.pickFigure(fig,e.detail===0)
  };
  image.onkeydown=e=>{
-  if(e.key==='Enter'||e.key===' '){e.preventDefault();image.click()}
+  if((e.key==='Enter'||e.key===' ')&&!e.repeat){e.preventDefault();image.click()}
  };
  StaticArt.place(row,slot,fig,ch)
 }
@@ -4167,8 +4270,8 @@ function locateFigure(k,id){
 }
 function canSwitchChapter(c){
  if(c!==ch&&selectionPanel?.hasDraft?.()){
-  toast('选区评论尚未提交，请先提交或取消。');
-  document.querySelector('.sc-editor:not([hidden]) .sc-input')?.focus({preventScroll:true});
+  toast('新评论尚未提交，请先提交或取消。');
+  selectionPanel.focusDraft();
   return false
  }
  return true

@@ -1024,3 +1024,32 @@ body.details-narrow #detailPanel .md-scroll{grid-area:3/1/4/-1}
 #detailToggle .unread-dots{top:auto;bottom:1px}
 #detailToggle .unread-dot,#detailPanel .unread-dot{box-shadow:inset 0 0 0 1px white;outline:1px solid white}
 .unread-dot::after{content:"";display:block;width:3px;height:3px;margin:2px;background:white;border-radius:50%}
+
+/* New annotations are part of the review rail, never a dialog over the page. */
+#detailPanel .md-scroll:not(#md-all)>.sc-editor,
+#md-all:has(>.sc-editor:not([hidden]))>.md-empty{display:none}
+#detailPanel .sc-editor{
+ position:static;width:100%;max-height:none;overflow:visible;padding:12px;
+ margin:0 0 12px;background:var(--card);box-shadow:var(--shadow-sm)
+}
+#detailPanel .sc-editor .sc-quote{max-height:3.3em}
+#detailPanel .sc-editor .sc-input{margin:8px 0;min-height:57px;max-height:22dvh;resize:none}
+#detailPanel .sc-buttons button{min-height:34px}
+#right .book-figure[aria-pressed=true]{outline:2px solid #477bab;outline-offset:2px}
+#right .figure-slot:hover{outline:none}
+#right .figure-slot .book-figure:focus-visible{box-shadow:var(--focus-shadow)}
+@media(max-width:954px){
+ body.details-narrow #workspace:has(#md-all>.sc-editor:not([hidden])){
+  height:var(--comment-space,100dvh);
+  grid-template-rows:minmax(0,1fr) min(51%,350px)
+ }
+ #detailPanel .sc-editor{padding:8px 10px}
+ #detailPanel .sc-heading{margin-bottom:4px}
+ #detailPanel .sc-editor .sc-quote{max-height:1.8em}
+ #detailPanel .sc-editor .sc-input{font-size:16px;line-height:1.35;min-height:44px;padding:6px 9px;margin:6px 0}
+}
+@media(max-width:899px){
+ body.details-narrow #workspace:has(#md-all>.sc-editor:not([hidden])){
+  grid-template-rows:auto minmax(0,1fr) min(51%,350px)
+ }
+}
