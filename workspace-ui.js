@@ -2423,7 +2423,15 @@ const collaborationCards={
   },
   activeRole:()=>remote.role,
   viewRound:()=>directory.round(),
-  onOtherRound:()=>toast('请切换到'+(directory.round()===1?'二轮':'一轮')+'审核查看这条内容。'),
+  onOtherRound(figureRound){
+    const next=directory.round()===1?2:1,label=next===1?'一轮':'二轮';
+    if(figureRound!==next)return toast('请切换到'+label+'审核查看这条内容。');
+    // Only the directory view changes. The session still owns all permissions.
+    const select=$('reviewRound');
+    select.value=String(next);
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+    toast('已切换到'+label+'审核查看这张插图，审核权限不变。');
+  },
   reviewGroups,
   onComment:payload=>remote.post(payload),
   listComments:chapter=>StudioHistory.comments({chapter:chapter.id,events:remote.events}),
@@ -3020,8 +3028,10 @@ globalThis.StudioDetails = (() => {
     function selectFigure(k,id,compose=false){
       const item=edits.find(item=>item.k===k&&item.figure&&item.id===id);
       if(activeRole&&!groups.has(item)){
-        if(item&&!item.rejected)onOtherRound?.();
-        return false;
+        if(item&&!item.rejected)onOtherRound?.(item.round);
+        // A view switch recomputes groups synchronously. Never fall back
+        // to another card on the same row or leave the previous one active.
+        if(!groups.has(item)){activate(null);return false}
       }
       if(item){
         filterCards(new Set([item.key]));
@@ -4029,8 +4039,8 @@ function mountDirectory(chapters,session){
  const rows=new Map(),table=document.createElement('table');
  table.setAttribute('aria-label','各章审阅进度');
  table.setAttribute('aria-describedby','statsRule');
- table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col"><select id="reviewRound" aria-label="查看审核轮次"><option value="1">一轮审核</option><option value="2">二轮审核</option></select></th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td></tr></tfoot>';
- const total=table.tFoot.rows[0],body=table.tBodies[0];
+ table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col"><select id="reviewRound" aria-label="查看审核轮次"><option value="1">一轮审核</option><option value="2">二轮审核</option></select></th></tr></thead><tbody></tbody>';
+ const body=table.tBodies[0];
  const rule=document.createElement('div');
  rule.id='statsRule';
  rule.textContent='数字只统计当前轮次待审核的项目。已反馈需修改的项目不计入。';
@@ -4066,15 +4076,11 @@ function mountDirectory(chapters,session){
  }
  function display(){
   table.dataset.round=select.dataset.round=String(round);
-  const sums=[0,0];
   let failed=0,loaded=0;
   for(const [c,item] of rows){
    const {tr,button,error}=item,counts=error?null:item.counts;
    put(tr,counts);
-   if(counts){
-    loaded++;
-    counts.forEach((n,i)=>sums[i]+=n);
-   }else if(error)failed++;
+   if(counts)loaded++;else if(error)failed++;
    const summary=counts?labels[round-1]+' '+counts[round-1]:error?'读取失败，将自动重试':'读取中';
    const label='第 '+c.id+' 章 '+c.title+'，'+summary;
    if(button.title!==label){
@@ -4082,7 +4088,6 @@ function mountDirectory(chapters,session){
     button.setAttribute('aria-label',label);
    }
   }
-  put(total,loaded===rows.size?sums:null);
   const message=failed?failed+' 章读取失败，自动重试中':loaded<rows.size?'正在读取 '+loaded+' / '+rows.size+' 章':'';
   if($('statsStatus').textContent!==message)$('statsStatus').textContent=message;
   toggle.title=message||'查看全书审阅统计';
@@ -4249,7 +4254,7 @@ function revealChapter(button){
  if(!button)return;
  const bounds=chapterNav.getBoundingClientRect(),item=button.closest('tr').getBoundingClientRect();
  const clip={left:bounds.left,right:bounds.right,top:bounds.top+chapterNav.querySelector('thead').offsetHeight,
-  bottom:bounds.bottom-chapterNav.querySelector('tfoot').offsetHeight};
+  bottom:bounds.bottom};
  if(item.top<clip.top)chapterNav.scrollTop+=item.top-clip.top-4;
  else if(item.bottom>clip.bottom)chapterNav.scrollTop+=item.bottom-clip.bottom+4;
  if(item.left<clip.left)chapterNav.scrollLeft+=item.left-clip.left-4;
@@ -4392,10 +4397,22 @@ function insertFigure(fig){
  label.className='figure-status';controls.append(label);
  slot.append(controls,image);
  setFigureStatus(slot,fig);
- image.setAttribute('aria-label','选中插图《'+fig.title+'》并显示评论按钮');
+ image.setAttribute('aria-label','定位插图《'+fig.title+'》的审阅卡并显示评论按钮');
  image.setAttribute('aria-pressed','false');
  image.onclick=e=>{
-  if(e.detail&&document.getSelection()?.isCollapsed===false)return;
+  const selection=document.getSelection();
+  if(e.detail&&selection?.isCollapsed===false){
+   // Rapid taps can select a label inside the newly tapped figure.
+   if(e.detail<2||!image.contains(selection.anchorNode)||!image.contains(selection.focusNode))return;
+   selection.removeAllRanges();
+  }
+  if(selectionPanel.hasDraft()){image.focus({preventScroll:true});reviewComposer.busy();return}
+  if(!detailPanel.selectFigure(fig.k,fig.id))return;
+  // Opening the mobile panel shrinks the reading pane. Keep the image
+  // visible before positioning the separate comment button.
+  const box=image.getBoundingClientRect(),pane=r.getBoundingClientRect();
+  if(box.top>pane.bottom-44||box.bottom<pane.top+44)
+   r.scrollTop+=box.top-pane.top-Math.max(0,(pane.height-box.height)/2);
   selectionPanel.pickFigure(fig,e.detail===0)
  };
  image.onkeydown=e=>{

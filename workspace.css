@@ -896,7 +896,7 @@ dialog.wide .static-art{min-width:680px}
 #toc tr td{width:82px}
 #toc thead th:not(:first-child){margin-left:auto}
 #toc .todo-count{display:inline-grid;place-items:center;box-sizing:border-box;min-width:15px;height:15px;padding:0 4px;border-radius:10px;font:600 10.5px/15px var(--ui);font-variant-numeric:tabular-nums;color:white;background:var(--dot)}
-#toc table,#toc :is(thead,tbody,tfoot){display:block}
+#toc table,#toc :is(thead,tbody){display:block}
 #toc tr{display:flex;align-items:center}
 #toc tr>:first-child{min-width:0}
 #toc thead th:first-child{flex:1}
@@ -905,14 +905,10 @@ dialog.wide .static-art{min-width:680px}
 #toc tr td:empty{display:none}
 
 #toc .todo-empty{color:var(--muted);font-weight:400}
-#toc thead,#toc tfoot{position:sticky;z-index:2;background:var(--sidebar,#fafafa)}
+#toc thead{position:sticky;z-index:2;background:var(--sidebar,#fafafa)}
 #toc thead{top:0}
-#toc tfoot{bottom:0}
 #toc thead th{padding:7px 0;font-size:12px;line-height:1.35;border-bottom:1px solid var(--line)}
-#toc tfoot tr{border-top:1px solid var(--line)}
-#toc tfoot :is(th,td){padding:10px 0;font-weight:600}
-#toc tfoot tr th:first-child{padding-right:7px}
-#toc :is(thead,tfoot) th:first-child{padding-left:6px}
+#toc thead th:first-child{padding-left:6px}
 #toc tbody tr{cursor:pointer}
 #toc tbody tr:hover{background:var(--secondary)}
 #toc tbody tr:has([aria-current]){background:#eaeaea}
@@ -928,7 +924,7 @@ dialog.wide .static-art{min-width:680px}
  #aside #statsToggle{display:flex;justify-content:center;align-items:center;padding:5px;width:48px;min-height:36px;font-size:13px;font-weight:600;z-index:22;transition:none}
  #aside #statsToggle[aria-expanded=true]{color:white;background:var(--ink)}
  #statsStatus{position:absolute;clip-path:inset(100%);width:1px;height:1px;padding:0}
- #toc:not(.stats-open) :is(thead,tfoot,#statsRule){display:none}
+ #toc:not(.stats-open) :is(thead,#statsRule){display:none}
  #aside #toc.stats-open{
   display:block;position:fixed;inset:8px auto auto 56px;width:min(360px,calc(100vw - 64px));max-height:calc(100dvh - 16px);
   z-index:21;background:var(--sidebar,#fafafa);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 30px #0002
