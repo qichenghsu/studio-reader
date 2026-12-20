@@ -453,6 +453,48 @@ globalThis.StudioManual=(()=>{
   const symbol={'，':'逗号','。':'句号','；':'分号','、':'顿号','：':'冒号','？':'问号','！':'叹号',
     ',':'英文逗号','.':'英文句点',';':'英文分号',':':'英文冒号','?':'英文问号','!':'英文叹号'};
   const changes=(a,b)=>globalThis.StudioReview.changes(a,b);
+  // Colour is a display property. Never turn a manual change into a vote.
+  function stageOf(edit,context){
+    if(!context.user)return edit.editRound===2?'second':'first';
+    const {actor}=edit;
+    if(!actor?.id)return 'pending';
+    if(actor.role==='first'||actor.role==='second')return actor.role;
+    if(actor.role==='member')return 'pending';
+    if(actor.id===context.user.id)return context.role===2?'second':context.role===1?'first':'pending';
+    const vote=context.events.find(e=>['review','comment'].includes(e.kind)&&e.actor?.id===actor.id&&[1,2].includes(e.round));
+    return vote?.round===2?'second':vote?.round===1?'first':'pending';
+  }
+
+  // Carry provenance through each edit in UTF-16 coordinates. A final diff
+  // can coalesce two adjacent replacements made by different reviewers.
+  function ownership(row,k,context){
+    const left=[];let right=[];
+    let text=row.a,origins=Array.from({length:text.length},(_,i)=>i);
+    function advance(next,stage){
+      if(text===next)return;
+      const diff=changes(text,next);
+      for(let i=diff.length-1;i>=0;i--){
+        const {fromA,toA,fromB,toB}=diff[i],count=toB-fromB;
+        const prior=origins.slice(fromA,toA);
+        if(stage)for(const index of prior)if(index!=null)left[index]=stage;
+        // Retain the corresponding original positions for later overwrites.
+        const mapped=Array.from({length:count},(_,n)=>prior[n]);
+        origins=origins.slice(0,fromA).concat(mapped,origins.slice(toA));
+        right=right.slice(0,fromA).concat(Array(count).fill(stage),right.slice(toA));
+      }
+      text=next;
+    }
+    right.length=text.length;
+    for(const event of context.events){
+      if(event.kind!=='edit'||event.k!==k||typeof event.text!=='string'||event.composing||event.isComposing)continue;
+      if(typeof event.before==='string')advance(event.before);
+      advance(event.text,stageOf(event,context));
+    }
+    // Only the live session's unacknowledged typing can inherit its role.
+    if(context.preview!=null)advance(context.preview);
+    advance(row.b,context.preview!=null?stageOf({actor:context.user},context):undefined);
+    return {A:left,B:right,fallback:context.user?'pending':'first'};
+  }
   const cardId=(c,k)=>'manual-'+c.id+'-'+k;
   const lineCount=s=>s.split('\n').length;
   const diffCache=new WeakMap();
@@ -564,7 +606,7 @@ globalThis.StudioManual=(()=>{
     if(before===after)return;
     const ops=changes(before,after);
     const parts=facts(before,after,ops);
-    const result={k,id:cardId(ch,k),seq,editSeq:seq,actor,at,before,after,ops,
+    const result={k,id:cardId(ch,k),seq,editSeq:seq,editRound:group.editRound,actor,at,before,after,ops,
       fromA:anchor(before,ops[0].fromA,row.a),fromB:anchor(after,ops[0].fromB,row.b),
       toB:anchor(after,ops.at(-1).toB,row.b),summary:format(parts),source:'diff'};
     diffCache.set(result,parts);
@@ -616,10 +658,10 @@ globalThis.StudioManual=(()=>{
       const delta=Date.parse(e.at)-Date.parse(last?.at);
       const sameBatch=e.editBatch?last?.batch===e.editBatch:!last?.batch && delta>=0 && delta<1200;
       if(last && last.k===k && last.actor.id===actor.id && last.after===before &&
-          sameBatch && !linked.has(last.seq)){
+          sameBatch && last.editRound===e.editRound && !linked.has(last.seq)){
         Object.assign(last,{seq:e.seq,after:e.text,at:e.at});
       }else{
-        last={k,before,after:e.text,actor,at:e.at,seq:e.seq,batch:e.editBatch};
+        last={k,before,after:e.text,actor,at:e.at,seq:e.seq,batch:e.editBatch,editRound:e.editRound};
         groups.push(last);
       }
     }
@@ -726,7 +768,7 @@ globalThis.StudioManual=(()=>{
       return {source:'ai',summary:format([chosen,...parts.filter(f=>f!==chosen)])};
     }catch{return fallback}
   }
-  return Object.freeze({records,summarize,intersects});
+  return Object.freeze({records,summarize,intersects,stageOf,ownership});
 })();
 
 ;
@@ -784,7 +826,30 @@ globalThis.StudioSentences = (() => {
     return pairs;
   }
 
-  function paint(out,start,end,ops,side) {
+  // Split only the painted ranges. Keep diff operations and review IDs
+  // intact for navigation, comments, restoration and the comparison model.
+  function runs(ops,side,owner){
+    const runs=[],other=side==='A'?'B':'A';
+    for(const op of ops){
+      const key='from'+side,start=op[key],end=op['to'+side];
+      if(op.stage||!owner){
+        runs.push({...op,stage:op.stage||(op.source==='assistant'?'pending':'first')});
+        continue;
+      }
+      const length=end-start,opposite=op['to'+other]-op['from'+other];
+      const size=length||opposite;
+      let last;
+      for(let i=0;i<Math.max(1,size);i++){
+        const peer=op['from'+other]+Math.floor(i*opposite/(size||1));
+        const stage=(length&&owner[side][start+i])||(opposite&&owner[other][peer])||owner.fallback;
+        if(stage!==last)runs.push({...op,[key]:length?start+i:start,stage});
+        last=stage;
+      }
+    }
+    return runs;
+  }
+  function paint(out,start,end,batch,side,owner) {
+    const ops=runs(batch,side,owner);
     // A single source colours the complete sentence. When intents overlap
     // within one sentence, switch colour at the next edit, without gaps.
     // A zero-length counterpart still gets an anchor for an absent sentence.
@@ -793,19 +858,19 @@ globalThis.StudioSentences = (() => {
       const op=ops[i];
       const from=i===0 ? start : op['from'+side];
       let j=i+1;
-      while (j<ops.length && ops[j].source===op.source && ops[j].id===op.id) j++;
+      while (j<ops.length && ops[j].stage===op.stage && ops[j].source===op.source && ops[j].id===op.id) j++;
       const to=j===ops.length ? end : ops[j]['from'+side];
       const prev=out[out.length-1];
       // Adjacent manual sentences have no proposal ID. Keep their hit areas
       // separate even when the colour is continuous across the boundary.
-      if (op.id && prev && prev.to===from && prev.source===op.source && prev.id===op.id) prev.to=to;
-      else out.push({from,to,source:op.source,id:op.id});
+      if (op.id && prev && prev.to===from && prev.stage===op.stage && prev.source===op.source && prev.id===op.id) prev.to=to;
+      else out.push({from,to,source:op.source,id:op.id,stage:op.stage});
       i=j;
     }
   }
 
   const breaks = text => (text.match(/\r\n|[\r\n\u2028\u2029]/g)||[]).length;
-  function analyze(row,diff) {
+  function analyze(row,diff,owner) {
     const left=[],right=[],details=[];
     const {a,b}=row;
     if (!diff?.length) return {left,right,details};
@@ -822,8 +887,8 @@ globalThis.StudioSentences = (() => {
       while (p<ops.length && ops[p].toA<=toA && ops[p].toB<=toB) p++;
       if (p===start) continue;
       const batch=ops.slice(start,p);
-      paint(left,fromA,toA,batch,'A');
-      paint(right,fromB,toB,batch,'B');
+      paint(left,fromA,toA,batch,'A',owner);
+      paint(right,fromB,toB,batch,'B',owner);
       let detail=details[details.length-1];
       if (!detail || detail.toA!==fromA || detail.toB!==fromB) {
         detail={fromA,fromB,source:batch[0].source,ops:[],addedBreaks:0,removedBreaks:0};
@@ -846,7 +911,7 @@ globalThis.StudioSentences = (() => {
   // An explicitly selected group can include unchanged parallel lines and
   // end with an added break. Stop the colour there, before the next sentence.
   // Fall back to the character-level comparison for mixed or ambiguous edits.
-  function forRow(c,k) {
+  function forRow(c,k,context={events:c.edits||[]}) {
     const row=c.rows[k],diff=StudioReview.diff(c,k);
     if(!diff.length)return analyze(row,diff);
     const accepted=new Set(StudioReview.committed(c).decisions.filter(x=>x.status==='accepted').map(x=>x.id));
@@ -864,7 +929,35 @@ globalThis.StudioSentences = (() => {
       diff.splice(diff.indexOf(first),inside.length,{fromA,toA,fromB,toB,
         source:pending?'assistant':'manual',id:p.id,block:true});
     }
-    return analyze(row,diff);
+    // Accepted proposals disappear from pending and their final diff looks
+    // manual. Recover exact surviving edits, including deletion-only anchors,
+    // repeated text and edits adjoining a different reviewer's replacement.
+    for(const p of c.suggestions||[]){
+      if(p.k!==k||!accepted.has(p.id)||diff.some(d=>d.id===p.id))continue;
+      const start=p.base===row.a?p.start:row.a.indexOf(p.before);
+      if(start<0||!row.a.startsWith(p.before,start)||
+         (p.base!==row.a&&start!==row.a.lastIndexOf(p.before)))continue;
+      for(const part of StudioReview.changes(p.before,p.after)){
+        const fromA=start+part.fromA,toA=start+part.toA;
+        const i=diff.findIndex(d=>!d.id&&d.fromA<=fromA&&d.toA>=toA);
+        if(i<0)continue;
+        const d=diff[i],after=p.after.slice(part.fromB,part.toB);
+        const fromB=d.fromB+fromA-d.fromA,toB=fromB+after.length;
+        if(toB>d.toB||!row.b.startsWith(after,fromB))continue;
+        if(!after&&d.toB!==d.fromB)continue;
+        const parts=[];
+        if(fromA>d.fromA)parts.push({...d,toA:fromA,toB:fromB});
+        parts.push({fromA,toA,fromB,toB,source:'manual',id:p.id,block:true});
+        if(toA<d.toA||toB<d.toB)parts.push({...d,fromA:toA,fromB:toB});
+        diff.splice(i,1,...parts);
+      }
+    }
+    const rounds=new Map(StudioReview.pending(c).filter(p=>p.k===k).map(p=>[p.id,p.round]));
+    const owner=diff.some(op=>!op.id)?globalThis.StudioManual?.ownership(row,k,context):null;
+    for(const op of diff){
+      if(op.id)op.stage=accepted.has(op.id)?'second':rounds.get(op.id)===2?'first':'pending';
+    }
+    return analyze(row,diff,owner);
   }
   return {analyze,forRow};
 })();
@@ -882,7 +975,7 @@ globalThis.StudioLines=(()=>{
  function mark(change,from,to){
   // A hard break splits one coloured sentence into several spans. Retain
   // the full interval so all of them point to the same manual edit.
-  return ' data-from="'+from+'" data-to="'+to+'"'+
+  return ' data-stage="'+change.stage+'" data-from="'+from+'" data-to="'+to+'"'+
    (change.from===from&&change.to===to?'':' data-range-from="'+change.from+'" data-range-to="'+change.to+'"')+
    (change.id==null?'':' data-review-id="'+attr(change.id)+'"')
  }
@@ -997,7 +1090,7 @@ globalThis.StudioLines=(()=>{
   const kind=k===0?'title':prefix?'list':'body';
   const view=layout(text,kind);
   // HTML parsers remove one initial LF immediately after a textarea start tag.
-  const initial=ranges.length?' data-ranges="'+attr(JSON.stringify(ranges.map(({from,to,source,id})=>({from,to,source,id}))))+'"':'';
+  const initial=ranges.length?' data-ranges="'+attr(JSON.stringify(ranges.map(({from,to,source,id,stage})=>({from,to,source,id,stage}))))+'"':'';
   const control=editable?'<textarea rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" class="le-input" aria-label="'+attr(label||'修改稿')+'"'+initial+'>\n'+esc(view.display)+'</textarea>':'';
   return '<span class="passage le-passage" data-kind="'+kind+'" data-raw="'+attr(text)+'">'+
    control+'<span class="le-mirror"'+(editable?' aria-hidden="true"':initial)+'>'+mirrored(view,ranges)+'</span></span>'
@@ -1720,9 +1813,10 @@ globalThis.StudioSelection=(()=>{
    trigger.onclick=compose;
    cancel.onclick=clear;
    field.oninput=()=>{error.textContent='';send.disabled=pending||!field.value.trim()};
+   StudioDetails.commentKeys(field,()=>send.click());
    send.onclick=async()=>{
      const text=field.value.trim();
-     if(!text||!selected||pending)return;
+     if(!text||!selected||pending||composing)return;
      if(current!==chapter()||excerpt(current,selected)!==selected.quote){
        error.textContent='所选文字已变动，请复制评论内容后重新选择。';return;
      }
@@ -1787,7 +1881,7 @@ globalThis.StudioSelection=(()=>{
      }else if(e.key==='Escape'&&(!editor.hidden||!trigger.hidden)){
        e.preventDefault();e.stopPropagation();if(!pending)clear();
      }else if(editor.contains(e.target)){
-       if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();send.click()}
+       if(e.target===field&&e.key==='Enter')return;
        e.stopPropagation();
      }else if(editor.hidden&&custom&&!e.metaKey&&!e.ctrlKey)clear();
    },true);
@@ -2017,8 +2111,18 @@ globalThis.StudioHistory=(()=>{
 ;
 // Member identity is assigned by the authenticated server. Only immutable
 // published notes appear in the review filters, never another person's draft.
+const typing=new WeakMap();
 const collaborationCards={
+  trackInput(c,k,before){
+    const row=c.rows[k];
+    if(typing.get(row)?.events!==remote.events)typing.set(row,{events:remote.events,before});
+  },
   events:()=>remote.events,
+  sharedColors(c,k){
+    const preview=typing.get(c.rows[k]);
+    return {events:remote.events,user:remote.user,role:remote.role,
+      preview:preview?.events===remote.events&&remote.dirty()?preview.before:null};
+  },
   activeRole:()=>remote.role,
   onComment:payload=>remote.post(payload),
   listComments:chapter=>StudioHistory.comments({chapter:chapter.id,events:remote.events}),
@@ -2114,8 +2218,40 @@ globalThis.StudioDetails = (() => {
     }
     return line;
   }
+  // Bind only to comment textareas. Some IMEs finish composition just
+  // before reporting the same Enter as an ordinary keydown.
+  function commentKeys(field,submit){
+    let composing=false,guardUntil=0,newline=false;
+    field.title='Enter 提交，Shift + Enter 换行';
+    field.addEventListener('compositionstart',()=>{composing=true;newline=false});
+    field.addEventListener('compositionend',()=>{
+      composing=false;
+      guardUntil=performance.now()+100;
+    });
+    field.addEventListener('keydown',event=>{
+      newline=false;
+      if(event.isComposing||composing||event.keyCode===229){guardUntil=performance.now()+100;return}
+      if(event.key!=='Enter')return;
+      event.stopPropagation();
+      if(event.defaultPrevented)return;
+      if(event.shiftKey){newline=true;return}
+      event.preventDefault();
+      if(!event.repeat&&performance.now()>=guardUntil&&field.value.trim())submit();
+    });
+    field.addEventListener('keyup',event=>{
+      if(event.key==='Enter'){newline=false;guardUntil=0}
+    });
+    // Some soft keyboards emit only beforeinput for a line break.
+    field.addEventListener('beforeinput',event=>{
+      if(!['insertLineBreak','insertParagraph'].includes(event.inputType)||event.defaultPrevented||
+         !event.cancelable||event.isComposing||composing||newline)return;
+      event.preventDefault();
+      if(performance.now()>=guardUntil&&field.value.trim())submit();
+    });
+  }
   function mount({host,toggle,locate,locateFigure,onResize,onDecide,onDecideFigure,onComment,onSubmit,onUpdate,
-                  events=c=>c.edits||[],listComments,reviewHistory,activeRole}) {
+                  events=c=>c.edits||[],listComments,reviewHistory,activeRole,sharedColors,trackInput}) {
+    const colorContext=(c,k)=>sharedColors?sharedColors(c,k):{events:events(c)};
     const journal=new Map();
     let draftStore;
     const author=note=>note.actor?.name||(activeRole?'未署名':'本机');
@@ -2397,9 +2533,7 @@ globalThis.StudioDetails = (() => {
       field.oninput=()=>{sync();draftStore?.save(owner,drafts)};
       field.oncompositionstart=()=>{composing=true;sync()};
       field.oncompositionend=()=>{composing=false;sync()};
-      field.onkeydown=e=>{
-        if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();post()}
-      };
+      commentKeys(field,post);
       field.onfocus=()=>activate(root?[...comments,...selections].find(n=>n.key===item.key):item);
       form.onsubmit=e=>{e.preventDefault();post()};
       item.post=post;sync();
@@ -2458,11 +2592,14 @@ globalThis.StudioDetails = (() => {
       card.dataset.slot='card';card.dataset.k=String(k);card.dataset.kind=item.tab;card.dataset.id=id;
       if(manual?.editSeq)card.dataset.editSeq=String(manual.editSeq);
       if(stage)card.dataset.round=String(stage);
+      if(!figure&&!rejected)card.dataset.stage=manual?manual.stage:
+        stage===1?'pending':stage===2?'first':'second';
       const bar=node('div','md-bar');
       const label=stage===2?'一审通过，待二审':stage===1?'待一审':
         rejected?(decision?.round===2?'二审不同意':decision?.round===1?'一审不同意':'已撤回'):
         manual?'手改':decision?.round===2?'两审通过':'已同意';
-      const badge=node('span','md-origin md-'+kind,label);
+      const status={pending:'待审',first:'一审通过',second:'二审已确认'}[card.dataset.stage];
+      const badge=node('span','md-origin md-'+kind,status?(manual?'手改 · ':'')+status:label);
       badge.dataset.slot='badge';bar.dataset.slot='card-header';
       bar.append(node('b','',name(k)+(figure?' · 插图':'')),badge);
       card.append(manual?byline(author(manual),manual.at):byline('Codex',null,true),bar);
@@ -2622,8 +2759,10 @@ globalThis.StudioDetails = (() => {
           include({k:i,id:figure.id,figure},'figures','figure:'+figure.id,Number.MAX_SAFE_INTEGER);
       };
       if(all)c.rows.forEach((_,i)=>group(i));else group(k);
+      const context=colorContext(c,k);
       for(const m of StudioManual.records(c,events(c),source)){
         if(!all&&m.k!==k)continue;
+        m.stage=StudioManual.stageOf(m,context);
         include({k:m.k,id:m.id,fromA:m.fromA??m.fromB,fromB:m.fromB,manual:m},
           'content',m.id+':'+(m.editSeq||'legacy:'+m.fromB),m.fromB);
       }
@@ -2631,10 +2770,10 @@ globalThis.StudioDetails = (() => {
       refreshComments();onUpdate?.();building=false;
       setTab(tab,true);layout();revealNewSelection();
     }
-    return {update,setOpen,useDraftStore:store=>{draftStore=store},selectBody,selectFigure,clearFilter,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
+    return {update,setOpen,colorContext,trackInput,useDraftStore:store=>{draftStore=store},selectBody,selectFigure,clearFilter,setTab,getTab:()=>tab,getRound:()=>round,setFeedbackStatus,
       setSelections,showSelection,hasDrafts:()=>[...journal.values()].some(drafts=>[...drafts.values()].some(s=>s.trim()))};
   }
-  return {mount,proposalNote,byline};
+  return {mount,proposalNote,byline,commentKeys};
 })();
 
 ;
@@ -3005,7 +3144,11 @@ selectionPanel=StudioSelection.mount({
   showSide(side==='b');reading=side==='b'?r:l
  }
 });
-function analyzeLine(c,k){return StudioSentences.forRow(c,k)}
+function analyzeLine(c,k){return StudioSentences.forRow(c,k,detailPanel.colorContext(c,k))}
+function rowStage(analysis){
+ const stages=new Set(analysis.right.map(m=>m.stage));
+ return stages.has('pending')?'pending':stages.has('first')?'first':stages.has('second')?'second':'';
+}
 function locateEdit(k,fromB=0,fromA=fromB,id){
  if(changes&&!r.querySelector('[data-row="'+k+'"]'))filter(false);
  showSide(true);
@@ -3040,7 +3183,7 @@ function renderLine(x,k,right,diff){
  const name=k?'第 '+pad(k)+' 段':'章节标题',tag=k?'p':'h2';
  const pending=StudioReview.pending(ch).some(item=>item.k===k);
  const reset='';
- return '<article data-row="'+k+'" class="row'+(changed(x,k)?' changed':'')+(pending?' pending':'')+'">'+number+
+ return '<article data-row="'+k+'" data-stage="'+rowStage(diff)+'" class="row'+(changed(x,k)?' changed':'')+(pending?' pending':'')+'">'+number+
    '<'+tag+' class="line">'+(prefix?'<span class="prefix">'+esc(prefix)+'</span>':'')+
    StudioLines.html(opts)+'</'+tag+'>'+reset+'</article>'
 }
@@ -3157,7 +3300,10 @@ function editLine(passage,value,composing=false){
  reading=r;
  if(composing){sizePair(l.querySelector('[data-row="'+k+'"]'),row);return}
  const before=ch.rows[k].b;
- if(StudioReview.edit(ch,k,value))remote.edit(k,value,batchId(k));
+ if(StudioReview.edit(ch,k,value)){
+  detailPanel.trackInput?.(ch,k,before);
+  remote.edit(k,value,batchId(k));
+ }
  refreshLine(k)
 }
 // A decision may change just the round, just the colour, or the text.
@@ -3176,6 +3322,7 @@ function refreshLine(k){
  const pending=StudioReview.pending(ch).some(item=>item.k===k);
  for(const el of [old,row]){
   el.classList.toggle('changed',changed(x,k));
+  el.dataset.stage=rowStage(analyses[k]);
   el.classList.toggle('pending',pending)
  }
  sizePair(old,row);progress();

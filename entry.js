@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id);
   const auth=window.StudioAuth;
   const panes=['unlockForm','identities','createForm','loginForm'];
-  let gate=null,chosen=null,people=[],cleanup=null,revision=0,working=false;
+  let gate=null,chosen=null,cleanup=null,revision=0,working=false;
   const account=$('studioAccount'),menu=$('accountMenu'),warning=$('leaveWarning');
   let toolbarObserver;
 
@@ -109,22 +109,37 @@
     $('workspace').replaceChildren();
     $('signedIn').replaceChildren()
   }
-  function lock(note=''){
+  function reset(){
     revision++;
     clearWorkspace();
-    gate=chosen=null;people=[];
+    gate=chosen=null;
     $('memberList').replaceChildren();$('chosen').replaceChildren();
     $('createdHint').hidden=true;
-    show('unlockForm');
+    show('identities');
+    $('retryMembers').hidden=true
+  }
+  async function picker(note=''){
+    reset();
     const reason=!auth?.secure?'请在浏览器中直接打开 HTTPS 链接。':
       !auth.configured||!window.StudioWorkspace?.mount?'协作服务尚未连接，请稍后重试。':'';
-    $('status').textContent=reason||note;
-    if(reason)busy(true)
+    const turn=begin();
+    $('membersStatus').textContent=reason||'正在读取成员…';
+    if(reason)return;
+    try{
+      const people=await auth.members();
+      if(turn!==revision)return;
+      list(people);
+      $('membersStatus').textContent=note
+    }catch(err){
+      if(turn!==revision)return;
+      busy(false);
+      $('retryMembers').hidden=false;
+      $('membersStatus').textContent=errorText(err,'无法载入成员，请重试。')
+    }
   }
-  function exit(){
-    const operation=auth?.logout();
-    lock();
-    return operation
+  function exit(note){
+    auth?.logout();
+    picker(note)
   }
   function badge(person){
     const avatar=document.createElement('span'),name=document.createElement('span');
@@ -135,7 +150,7 @@
     return [avatar,name]
   }
   function choose(person,created=false){
-    if(!gate||working)return;
+    if(working||(!created&&$('identities').hidden))return;
     chosen=person;
     show('loginForm');
     $('chosen').replaceChildren(...badge(person));
@@ -143,10 +158,9 @@
     $('createdHint').hidden=!created;
     $('password').focus()
   }
-  function list(){
-    chosen=null;
-    $('chosen').replaceChildren();
-    show('identities','identityHeading');
+  function list(people){
+    busy(false);
+    $('identityHeading').focus();
     $('memberList').replaceChildren(...people.map(person=>{
       const button=document.createElement('button');
       button.className='identity';button.type='button';
@@ -164,23 +178,16 @@
     busy(true);
     return ++revision
   }
-  function expired(){
-    exit();
-    $('status').textContent='登录已过期，请重新输入共享密码。'
-  }
-  const digits=text=>text.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248));
   const fourDigits=text=>/^[0-9]{4}$/.test(text);
   const personalPrompt='个人密码须为四位半角数字。';
-  for(const field of [$('pin'),$('newPassword'),$('password')])field.addEventListener('paste',event=>{
+  for(const field of [$('newPassword'),$('password')])field.addEventListener('paste',event=>{
     if(!event.clipboardData)return;
-    const raw=event.clipboardData.getData('text');
-    const shared=field.id==='pin';
-    const text=shared?digits(raw.trim()):raw;
+    const text=event.clipboardData.getData('text');
     event.preventDefault();
     const value=text.length===4?text:
       field.value.slice(0,field.selectionStart)+text+field.value.slice(field.selectionEnd);
     if(!/^[0-9]{1,4}$/.test(value)){
-      field.value='';message(field,shared?'请输入四位数字。':personalPrompt);return
+      field.value='';message(field,personalPrompt);return
     }
     field.value=value;message(field,'')
   });
@@ -191,30 +198,25 @@
     event.preventDefault();
     if(working||gate||$('unlockForm').hidden)return;
     const field=$('pin');
-    field.value=digits(field.value);
-    if(!fourDigits(field.value)){message(field,'请输入四位数字。');return}
+    if(!field.value){message(field,'请输入注册口令。');return}
     const turn=begin();
-    $('openReader').textContent='正在打开…';
     try{
       const pending=auth.open(field.value);
       field.value='';
       const next=await pending;
       if(turn!==revision)return;
       gate=next;
-      const members=await gate.members();
-      if(turn!==revision)return;
-      people=members;list()
+      show('createForm','newName')
     }catch(err){
       if(turn!==revision)return;
-      const fallback=gate?'无法载入成员，请重新打开。':'共享密码不正确，请重试。';
-      if(gate)auth.logout();
-      gate=null;busy(false);field.value='';message(field,errorText(err,fallback))
-    }finally{$('openReader').textContent='打开'}
+      busy(false);message(field,errorText(err,'验证未通过，请重试。'))
+    }
   };
   $('newMember').onclick=()=>{
-    if(gate&&!working)show('createForm','newName')
+    if(!working&&!$('identities').hidden)show('unlockForm','pin')
   };
-  for(const back of document.querySelectorAll('.back'))back.onclick=()=>{if(gate&&!working)list()};
+  $('retryMembers').onclick=()=>picker();
+  for(const back of document.querySelectorAll('.back'))back.onclick=()=>{if(!working)exit()};
   $('createForm').onsubmit=async event=>{
     event.preventDefault();
     if(working||!gate||$('createForm').hidden)return;
@@ -231,26 +233,26 @@
       password.value='';
       const next=await pending;
       if(turn!==revision)return;
-      people=[...people.filter(p=>p.id!==next.id),next];
+      gate=null;
       busy(false);choose(next,true)
     }catch(err){
       if(turn!==revision)return;
-      if(err.status===401||err.code==='EXPIRED'){expired();return}
-      busy(false);password.value='';
-      const weak=err.code==='WEAK_PASSWORD';
-      message(weak?password:name,errorText(err,weak?personalPrompt:
-        err.status===409?'这个姓名已被使用，请换一个。':'无法创建身份，请检查姓名和密码。'))
+      gate=null;
+      show('unlockForm','pin');
+      const reason=err.status===409?'这个姓名已被使用。':
+        err.status===401?'验证已过期。':'未能确认创建结果，请先返回查看成员列表。';
+      $('status').textContent=errorText(err,reason)+'如需继续，请重新验证。'
     }
   };
   $('loginForm').onsubmit=async event=>{
     event.preventDefault();
-    if(working||!gate||!chosen||$('loginForm').hidden)return;
+    if(working||!chosen||$('loginForm').hidden)return;
     const field=$('password');
     if(!fourDigits(field.value)){message(field,personalPrompt);return}
     const turn=begin();
     let signedIn=false;
     try{
-      const pending=gate.login(chosen.id,field.value);
+      const pending=auth.login(chosen.id,field.value);
       field.value='';
       const session=await pending;
       if(turn!==revision)return;
@@ -263,7 +265,7 @@
       $('reader').hidden=false;
       resetFields();
       $('chosen').replaceChildren();$('memberList').replaceChildren();
-      people=[];chosen=null;
+      chosen=null;
       const dispose=await window.StudioWorkspace.mount($('workspace'),session);
       if(turn!==revision){dispose?.();return}
       cleanup=dispose;
@@ -271,8 +273,7 @@
       busy(false)
     }catch(err){
       if(turn!==revision)return;
-      if(signedIn){exit();$('status').textContent='校订台载入失败，请重新打开。';return}
-      if(!gate.valid||['EXPIRED','TICKET_EXPIRED','INVALID_TICKET'].includes(err.code)){expired();return}
+      if(signedIn){exit('校订台载入失败，请重新登录。');return}
       busy(false);field.value='';message(field,errorText(err,'个人密码不正确，请重试。'))
     }
   };
@@ -293,29 +294,12 @@
     if(!saved)account.focus();
     return saved
   }
-  $('switchMember').onclick=async()=>{
-    if(!gate||$('reader').hidden)return;
-    if(!await beforeLeaving()||!gate||$('reader').hidden)return;
-    const turn=begin();
-    auth.logout({switchUser:true});
-    clearWorkspace();
-    if(!gate.valid){expired();return}
-    show('identities');
-    $('membersStatus').textContent='正在读取成员…';
-    $('newMember').disabled=true;
-    try{
-      const members=await gate.members();
-      if(turn!==revision)return;
-      people=members;list()
-    }catch(err){
-      if(turn!==revision)return;
-      exit();$('status').textContent=errorText(err,'请重新输入共享密码。')
-    }
+  $('switchMember').onclick=$('lockReader').onclick=async()=>{
+    const turn=revision;
+    if(!$('reader').hidden&&await beforeLeaving()&&turn===revision)exit()
   };
-  $('leaveTeam').onclick=exit;
-  $('lockReader').onclick=async()=>{if(await beforeLeaving())exit()};
-  window.addEventListener('studio:session-expired',()=>lock('登录已过期，请重新输入共享密码。'));
-  window.addEventListener('pagehide',exit);
-  window.addEventListener('pageshow',e=>{if(e.persisted)exit()});
-  lock()
+  window.addEventListener('studio:session-expired',()=>picker(gate?'验证已过期，请重新验证。':'登录已过期，请重新登录。'));
+  window.addEventListener('pagehide',()=>{auth?.logout();reset()});
+  window.addEventListener('pageshow',e=>{if(e.persisted)picker()});
+  picker()
 })();

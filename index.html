@@ -11,9 +11,9 @@
   <title>校订 Studio</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./entry.css?v=0c2f675480314772">
-  <script defer src="./auth-client.js?v=ea4558c19efb301a"></script>
-  <script defer src="./workspace.js?v=07ee45b973ede7c7"></script>
-  <script defer src="./entry.js?v=c423db15992ac8ee"></script>
+  <script defer src="./auth-client.js?v=b786aeac16a0553c"></script>
+  <script defer src="./workspace.js?v=b95ec20e3051a395"></script>
+  <script defer src="./entry.js?v=f2f1f53167e2278f"></script>
 </head>
 <body>
   <main id="gate">
@@ -22,26 +22,25 @@
       校订 Studio
     </div>
     <div class="panel" data-slot="card">
-      <form id="unlockForm" method="post" novalidate>
-        <h1>打开校订台</h1>
-        <label for="pin">四位共享密码</label>
-        <input id="pin" name="shared-password" type="password" inputmode="numeric"
-          enterkeyhint="go" autocomplete="section-gate current-password" autocapitalize="off"
-          spellcheck="false" pattern="[0-9]{4}" minlength="4" maxlength="4"
-          aria-describedby="status" required disabled>
+      <form id="unlockForm" method="post" autocomplete="off" hidden novalidate>
+        <h1>新增身份</h1>
+        <label for="pin">注册口令</label>
+        <input id="pin" type="password" enterkeyhint="go" autocomplete="off"
+          autocapitalize="off" spellcheck="false" aria-describedby="status" required>
         <p id="status" role="status" aria-live="polite"></p>
-        <noscript>请开启 JavaScript 后重新打开链接。</noscript>
-        <button id="openReader" class="primary" type="submit" disabled>打开</button>
+        <button id="openReader" class="primary" type="submit">验证口令</button>
+        <button class="secondary back" type="button">返回选择</button>
       </form>
-      <section id="identities" aria-labelledby="identityHeading" hidden>
+      <section id="identities" aria-labelledby="identityHeading">
+        <noscript>请开启 JavaScript 后重新打开链接。</noscript>
         <h1 id="identityHeading" tabindex="-1">选择身份</h1>
         <div id="memberList"></div>
         <p id="membersStatus" role="status"></p>
-        <button id="newMember" type="button" class="outlined">
+        <button id="newMember" disabled type="button" class="outlined">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12m-6-6v12"/></svg>
           新增身份
         </button>
-        <button id="leaveTeam" type="button" class="secondary">退出</button>
+        <button id="retryMembers" type="button" class="secondary" hidden>重新加载</button>
       </section>
       <form id="createForm" method="post" hidden novalidate>
         <h1>新增身份</h1>

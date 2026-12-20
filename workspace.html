@@ -6,8 +6,8 @@
 <title>书稿协作 · 校订 Studio</title>
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
-<link rel="stylesheet" href="./workspace.css?v=24dac0ea2993a487">
-<script defer src="./workspace-ui.js?v=a4728d782abdd7db"></script>
+<link rel="stylesheet" href="./workspace.css?v=966798696d3b79f3">
+<script defer src="./workspace-ui.js?v=364184f50ee63f48"></script>
 
 </head>
 <body>
@@ -61,7 +61,7 @@
   <footer>
     <div id="track"><span></span></div>
     <div id="status"></div><span id="paragraphCount"></span>
-    <div id="editHint" aria-label="差异颜色"><span class="key-manual">手改及已确认</span><span class="key-assistant">待审</span><span class="off-hint">高亮已关闭</span></div>
+    <div id="editHint" aria-label="差异颜色"><span data-stage="pending">待审</span><span data-stage="first">一审通过</span><span data-stage="second">二审已确认</span><span class="off-hint">高亮已关闭</span></div>
     <span class="spacer"></span>
     <button id="saveStatus" type="button" aria-live="polite"></button>
     <span id="percent"></span>

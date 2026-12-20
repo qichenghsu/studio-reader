@@ -68,17 +68,15 @@ window.StudioAuth=(()=>{
     if(at)expiryTimer=setTimeout(checkExpiry,Math.max(0,Math.min(2147483647,at-Date.now())))
   }
   function checkExpiry(){
-    if(!gate)return;
+    if(!gate&&!active)return;
     if(Date.now()>=(active?tokenExpiry:ticketExpiry))expire();
     else schedule()
   }
-  function logout({switchUser=false}={}){
+  function logout(){
     generation++;
     const previous=token;
-    const retain=switchUser&&ticket&&ticketExpiry>Date.now();
-    const previousGate=retain?'':ticket;
-    token='';active=null;tokenExpiry=0;
-    if(!retain){ticket='';gate=null;ticketExpiry=0}
+    const previousGate=ticket;
+    token=ticket='';active=gate=null;tokenExpiry=ticketExpiry=0;
     for(const ctrl of pending)ctrl.abort();
     schedule();
     return Promise.all([revoke(previous),revoke(previousGate)])
@@ -87,53 +85,54 @@ window.StudioAuth=(()=>{
     logout();
     window.dispatchEvent(new Event('studio:session-expired'))
   }
-  function requireGate(handle){
-    if(!handle||gate!==handle||active||!ticket||ticketExpiry<=Date.now())throw ended()
-  }
-  async function gateCall(handle,path,body){
-    requireGate(handle);
-    const id=generation;
-    const data=await call(path,ticket,{body});
-    if(id!==generation||handle!==gate||active){
-      if(path==='/auth/login')revoke(data?.token);
+  async function anonymous(path,body){
+    if(gate||active)throw fail(409,'ACTIVE','请先退出原会话。');
+    const turn=++generation;
+    const result=await call(path,'',{body});
+    if(turn!==generation){
+      revoke(result?.ticket||result?.token);
       throw ended()
     }
-    return data
+    return result
+  }
+  async function members(){
+    const result=await anonymous('/auth/members');
+    return result.members.map(member)
+  }
+  async function login(id,password){
+    const result=await anonymous('/auth/login',{id,password});
+    if(result?.member?.id!==id||!result?.member?.name||!result.token||
+       !Number.isFinite(result.expiresAt)||result.expiresAt<=Date.now()){
+      revoke(result?.token);throw ended()
+    }
+    const user=member(result.member);
+    token=result.token;tokenExpiry=result.expiresAt;
+    const session=Object.freeze({user,request(path,options){
+      return active===session?request(path,options):Promise.reject(ended())
+    },logout(){
+      return active===session?logout():Promise.resolve()
+    }});
+    active=session;schedule();
+    return session
   }
   async function open(pin){
-    if(typeof pin!=='string'||!/^\d{4}$/.test(pin))throw fail(400,'FORMAT','请输入四位数字。');
-    if(gate||active)throw fail(409,'ACTIVE','请先退出原会话。');
-    const id=++generation;
-    const data=await call('/auth/unlock','',{body:{pin}});
-    if(id!==generation){revoke(data?.ticket);throw ended()}
+    const data=await anonymous('/auth/unlock',{pin});
     if(!data?.ticket||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())throw ended();
     ticket=data.ticket;ticketExpiry=data.expiresAt;
+    let used=false;
     const handle=Object.freeze({
-      async members(){
-        const result=await gateCall(handle,'/auth/members');
-        return result.members.map(member)
-      },
       async create(name,password){
-        const result=await gateCall(handle,'/auth/register',{name,password});
-        return member(result.member)
-      },
-      async login(id,password){
-        const result=await gateCall(handle,'/auth/login',{id,password});
-        const user=member(result.member);
-        if(user.id!==id||!result.token||!Number.isFinite(result.expiresAt)||result.expiresAt<=Date.now()){
-          revoke(result.token);throw ended()
+        if(used||gate!==handle||ticketExpiry<=Date.now())throw ended();
+        used=true;
+        try{
+          const result=await call('/auth/register',ticket,{body:{name,password}});
+          if(gate!==handle)throw ended();
+          return member(result.member)
+        }finally{
+          // Even a rejected registration consumes the ticket.
+          if(gate===handle)logout()
         }
-        token=result.token;tokenExpiry=result.expiresAt;
-        const session=Object.freeze({user,request(path,options){
-          return active===session?request(path,options):Promise.reject(ended())
-        },logout(options){
-          return active===session?logout(options):Promise.resolve()
-        }});
-        active=session;schedule();
-        return session
-      },
-      logout(){return gate===handle?logout():Promise.resolve()},
-      get valid(){return gate===handle&&ticketExpiry>Date.now()}
+      }
     });
     gate=handle;schedule();
     return gate
@@ -157,5 +156,5 @@ window.StudioAuth=(()=>{
     }
   }
   document.addEventListener('visibilitychange',checkExpiry);
-  return Object.freeze({configured,secure,open,session,request,logout})
+  return Object.freeze({configured,secure,members,login,open,session,request,logout})
 })();

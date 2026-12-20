@@ -160,16 +160,14 @@ header{height:56px;padding:0 16px;gap:14px;border-bottom:1px solid var(--line);p
 .row.hover,.row.found{background:var(--rail)}
 .row.found{box-shadow:inset 3px 0 var(--focus)}
 .row.hover .num{color:var(--accent)}
-.row.changed .num{color:#227047;font-weight:600}
-.row.changed{box-shadow:inset 2px 0 #75a18c}
-.row.pending .num{color:#3566a1}
-.row.pending{box-shadow:inset 2px 0 #77a4d7}
-mark{color:inherit;background:#ffeab1}
-:root{--manual-bg:#a8edbf;--assistant-bg:#add6ff;--manual-edge:#27955a;--assistant-edge:#337bca}
+[data-stage=pending]{--stage-bg:#ffd6a5;--stage-edge:#c56811;--stage-ink:#924300}
+[data-stage=first]{--stage-bg:#add6ff;--stage-edge:#337bca;--stage-ink:#174e8b}
+[data-stage=second]{--stage-bg:#a8edbf;--stage-edge:#27955a;--stage-ink:#17633c}
+.row.changed[data-stage] .num{color:var(--stage-ink);font-weight:600}
+.row.changed[data-stage]{box-shadow:inset 2px 0 var(--stage-edge)}
 /* Preserve the same, visible background behind typed text and in read-only
    passages. Use an inset edge to keep marks legible even in a focused row. */
-.le-passage .le-manual{--le-edge:var(--manual-edge)}
-.le-passage .le-assistant{--le-edge:var(--assistant-edge)}
+.le-passage [data-stage]{--le-edge:var(--stage-edge)}
 .le-passage .le-text,.le-passage .le-break,.le-passage .le-break::before,.le-passage .le-anchor::before{
  box-shadow:inset 0 -1px 0 var(--le-edge);-webkit-box-decoration-break:clone;box-decoration-break:clone
 }
@@ -207,15 +205,14 @@ footer{
 #track span{display:block;height:100%;width:0;background:var(--primary)}
 #status{display:flex;align-items:center;gap:6px;color:var(--subtle)}
 #status svg{width:14px}
-#editHint,.key-manual,.key-assistant{display:inline-flex;align-items:center}
+#editHint,#editHint [data-stage]{display:inline-flex;align-items:center}
 #editHint{gap:10px;margin-left:4px}
-.key-manual,.key-assistant{gap:5px}
-.key-manual::before,.key-assistant::before{
- content:"";width:9px;height:9px;border-radius:3px;background:var(--manual-bg);
- box-shadow:inset 0 0 0 1px rgb(0 0 0/.07)
+#editHint [data-stage]{gap:5px}
+#editHint [data-stage]::before{
+ content:"";width:10px;height:10px;border-radius:3px;background:var(--stage-bg);
+ box-shadow:inset 0 0 0 1px var(--stage-edge)
 }
-.key-assistant::before{background:var(--assistant-bg)}
-#editHint .off-hint,.no-mark #editHint :is(.key-manual,.key-assistant){display:none}
+#editHint .off-hint,.no-mark #editHint [data-stage]{display:none}
 .no-mark #editHint .off-hint{display:inline}
 #saveStatus{font-size:12px;overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--muted)}
 #saveStatus.warning{color:#9a3412}
@@ -336,6 +333,13 @@ body.focus-mode footer{height:36px}
  #copyChapter{gap:4px;padding-inline:6px}
  footer{padding-inline:6px;gap:4px}
 }
+@container reader (max-width:590px){
+ footer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;height:auto;min-height:52px;padding-block:3px}
+ footer #editHint{grid-area:1/1;margin:0}
+ footer #saveStatus{grid-area:2/1;justify-self:start;max-width:100%}
+ footer .turn{grid-area:1/2/3/3}
+ footer :is(.spacer,#status,#percent,#paragraphCount){display:none}
+}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 
 /* One persistent chapter navigation for the local and shared workspaces.
@@ -447,8 +451,7 @@ body.focus-mode footer{height:36px}
 .le-mirror{position:relative;z-index:0;isolation:isolate}
 .le-input+.le-mirror{pointer-events:none;user-select:none;color:transparent}
 .le-mirror::after{content:"\200b"}
-.le-manual{--le-wash:var(--manual-bg,#a8edbf)}
-.le-assistant{--le-wash:var(--assistant-bg,#add6ff)}
+.le-mirror [data-stage]{--le-wash:var(--stage-bg)}
 .le-text{background-color:var(--le-wash);padding-block:.08em}
 .le-indent,.le-anchor{position:relative;pointer-events:none;user-select:none}
 /* The editable mirror stays inert so the native control receives all input. */
@@ -464,7 +467,7 @@ body:not(.no-mark) .le-mirror:first-child :is(.le-text,.le-break,.le-anchor){poi
 .le-passage[data-kind="title"] .le-break::before{width:.6em;left:-.6em}
 .no-mark .pane .le-text,.no-mark .pane .le-break,.no-mark .pane .le-break::before,.no-mark .pane .le-anchor::before{background:transparent}
 
-/* Comment ink is independent of the optional blue and green change fills.
+/* Comment ink is independent of the optional review colours.
    The editable mirror has transparent glyphs, so use an explicit ink colour. */
 .le-note{
  --note-ink:#946124;
@@ -582,10 +585,12 @@ body:not(.no-mark) .le-mirror:first-child :is(.le-text,.le-break,.le-anchor){poi
 #detailPanel .md-accept{border:1px solid var(--line);box-shadow:var(--shadow-xs)}
 #detailPanel .md-reject{color:var(--subtle)}
 #detailPanel .md-change.md-active{
- --active-line:var(--manual-edge);border-color:var(--active-line);
+ --active-line:var(--stage-edge,var(--ring));border-color:var(--active-line);
  box-shadow:0 0 0 2px color-mix(in srgb,var(--active-line) 14%,transparent),var(--shadow-sm)
 }
-#detailPanel .md-active.md-assistant{--active-line:var(--assistant-edge)}
+#detailPanel .md-change[data-stage] .md-origin{
+ background:color-mix(in srgb,var(--stage-bg) 45%,var(--card));color:var(--stage-ink)
+}
 #detailPanel .md-active:is(.md-rejected,.sc-card,.md-note){--active-line:var(--ring)}
 #detailPanel .md-feedback{
  flex:none;display:flex;gap:12px;align-items:center;padding:12px 14px;
