@@ -2314,7 +2314,8 @@ function paintReviewWork(chapter,tab,toggle){
   mark(tab,round);mark(toggle,round);
   for(const card of document.querySelectorAll('#detailPanel .md-change[data-id]')){
     const id=card.dataset.id,badge=card.querySelector(':scope > .md-bar > .md-origin');
-    mark(card,work?.pending.get(id));
+    const header=card.querySelector(':scope > .md-byline');
+    if(header)mark(header,work?.pending.get(id));
     if(!badge)continue;
     if(id.startsWith('manual-')&&badge.textContent==='手改 · 待审')badge.textContent='手改';
     if(work?.feedback.has(id)){
