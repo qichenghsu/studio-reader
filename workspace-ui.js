@@ -143,6 +143,8 @@ globalThis.StudioReview = (() => {
   }
   // One decision per suggestion. A final decision replaces the first pass,
   // preserving the original order in both browser and project snapshots.
+  const forSecond=status=>status==='firstAccepted'||status==='discussion';
+  const validVote=(vote,round)=>typeof vote==='boolean'||(vote==='discuss'&&round===1);
   function record(s,p,status,round) {
     const item={id:p.id,k:p.k,status};
     if(round===1 || round===2)item.round=round;
@@ -171,7 +173,7 @@ globalThis.StudioReview = (() => {
         if(['accepted','rejected','manual'].includes(d.status)) {
           // Legacy decisions have no round and are already final.
           record(s,d,d.status,d.round);seen.add(d.id);
-        } else if(d.status==='firstAccepted' && d.round===1 && Number.isInteger(d.k)) {
+        } else if(forSecond(d.status) && d.round===1 && Number.isInteger(d.k)) {
           // Keep the proposal eligible for restoration from either source.
           record(s,d,d.status,1);
         }
@@ -247,21 +249,21 @@ globalThis.StudioReview = (() => {
       }
       s.pending.push(p);s.pending.sort(sort);
     }
-    // Only a saved first pass for this particular suggestion unlocks round
+    // Only a saved first-round decision for this particular suggestion unlocks round
     // two. A pending entry alone (including an old draft) cannot grant it.
     for(const p of s.pending) {
-      p.round=s.decisions.some(d=>d.id===p.id && d.k===p.k && d.status==='firstAccepted')?2:1;
+      p.round=s.decisions.some(d=>d.id===p.id && d.k===p.k && forSecond(d.status))?2:1;
     }
     return pending(c);
   }
 
   function decide(c,id,accept,round=1) {
     const s=states.get(c),index=s?.pending.findIndex(p=>p.id===id)??-1;
-    if(index<0 || typeof accept!=='boolean')return false;
+    if(index<0 || !validVote(accept,round))return false;
     const p=s.pending[index], row=c.rows[p.k];
     if(round!==p.round || !row.b.startsWith(p.after,p.start))return false;
     if(round===1 && accept) {
-      record(s,p,'firstAccepted',1);
+      record(s,p,accept==='discuss'?'discussion':'firstAccepted',1);
       p.round=2;
       return true;
     }
@@ -286,10 +288,10 @@ globalThis.StudioReview = (() => {
   }
   function decideFigure(c,id,accept,round=1) {
     const s=states.get(c), figure=list(c.figures).find(f=>f.id===id);
-    if(!s || !figure || typeof accept!=='boolean')return false;
+    if(!s || !figure || !validVote(accept,round))return false;
     const current=figureStatus(c,id);
-    if(!((round===1 && current==='pending') || (round===2 && current==='firstAccepted')))return false;
-    record(s,figure,accept?(round===1?'firstAccepted':'accepted'):'rejected',round);
+    if(!((round===1 && current==='pending') || (round===2 && forSecond(current))))return false;
+    record(s,figure,accept==='discuss'?'discussion':accept?(round===1?'firstAccepted':'accepted'):'rejected',round);
     return true;
   }
 
@@ -2051,7 +2053,7 @@ globalThis.StudioHistory=(()=>{
       if(event.kind==='edit'){
         if(target.kind!=='content'||(event.id?event.id!==target.id:!target.manual))continue;
       }else if(event.kind==='review'){
-        if(target.manual||event.id!==target.id||typeof event.accept!=='boolean'||
+        if(target.manual||event.id!==target.id||(typeof event.accept!=='boolean'&&!(event.action==='discuss'&&event.round===1))||
            (event.round!==1&&event.round!==2))continue;
       }else continue;
       // Network retries may repeat a row.
@@ -2109,9 +2111,9 @@ globalThis.StudioHistory=(()=>{
   function eventRow(event){
     const {kind,round,accept}=event;
     const stage=round===1?'一审':round===2?'二审':'';
-    const action=kind==='edit'?'修改了本段':stage+(accept?'同意':'不同意');
+    const action=kind==='edit'?'修改了本段':stage+(event.action==='discuss'?'待讨论':accept?'同意':'不同意');
     const entry=element('li','sh-entry sh-'+kind);
-    if(kind==='review')entry.classList.add(accept?'sh-yes':'sh-no');
+    if(kind==='review')entry.classList.add(event.action==='discuss'?'sh-discuss':accept?'sh-yes':'sh-no');
     const line=element('div','sh-byline');
     line.append(element('bdi','sh-name',nameOf(event)),element('span','sh-action',action),timestamp(event.at));
     entry.append(line);
@@ -2448,7 +2450,12 @@ globalThis.StudioDetails = (() => {
       const choice=button('md-round',reviewers[r],reviewers[r],()=>switchTo(r));
       choice.dataset.round=String(r);roles.append(choice);
     }
-    title.append(node('h2','','审阅'),caption,roles,close);
+    const heading=node('h2','','审阅');
+    const hiddenSwitch=node('label','md-show-hidden'),showHidden=node('input');
+    showHidden.type='checkbox';showHidden.setAttribute('role','switch');
+    hiddenSwitch.append(showHidden,node('span','','显示已隐藏'));
+    showHidden.onchange=()=>{related=null;display()};
+    title.append(heading,caption,roles,...(activeRole?[hiddenSwitch]:[]),close);
     const tabs=node('div','md-tabs'),issues=node('details','md-conflicts');
     tabs.dataset.slot='tabs-list';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','审阅类型');
     // A card has exactly one DOM node. Moving it between filters preserves
@@ -2472,7 +2479,12 @@ globalThis.StudioDetails = (() => {
     status.setAttribute('role','status');
     const submit=button('md-submit','提交修改意见','提交修改意见',submitFeedback);
     footer.append(status,submit);
-    host.replaceChildren(title,tabs,scroll,...(onSubmit?[footer]:[]));
+    if(activeRole){
+      scroll.setAttribute('role','region');scroll.setAttribute('aria-label','审阅列表');
+      heading.title='显示本章全部可见审阅';
+      heading.onclick=clearFilter;
+    }
+    host.replaceChildren(title,...(activeRole?[]:[tabs]),scroll,...(onSubmit?[footer]:[]));
     function layout() {
       const small=window.innerWidth<955, open=!small||mobileOpen;
       const resize=narrow!==small||host.hidden===open;
@@ -2509,14 +2521,15 @@ globalThis.StudioDetails = (() => {
       if([host,scroll,cards,empty,title,tabs,footer,roles].includes(event.target))clearFilter();
     });
     function setTab(key,keepFilter=false) {
+      if(activeRole)key='all';
       if(!Object.hasOwn(views,key))return;
       if(!keepFilter)clearFilter();
-      if(key!=='comments')waitingSelection=null;
+      if(!activeRole&&key!=='comments')waitingSelection=null;
       const changed=tab!==key;
       if(changed){finishComment();views[tab].offset=scroll.scrollTop}
       tab=key;
       scroll.id='md-'+tab;
-      scroll.setAttribute('aria-labelledby',views[tab].choice.id);
+      if(!activeRole)scroll.setAttribute('aria-labelledby',views[tab].choice.id);
       for(const [id,v] of Object.entries(views)){
         v.choice.dataset.state=id===tab?'active':'inactive';
         v.choice.setAttribute('aria-selected',String(id===tab));
@@ -2556,6 +2569,7 @@ globalThis.StudioDetails = (() => {
       const roots=activeRole?[...new Set(comments.map(n=>n.parent))]:comments;
       current=[...new Set([...edits,...roots,...selections])].filter(item=>
         tab==='all'||item.tab===tab||(tab==='comments'&&roots.includes(item)));
+      if(activeRole&&!showHidden.checked)current=current.filter(item=>!item.rejected);
       if(related){
         const matches=current.filter(item=>related.has(item.key)||related.has(item.target?.key));
         if(matches.length)current=matches;
@@ -2575,7 +2589,7 @@ globalThis.StudioDetails = (() => {
       empty.textContent={all:'本章暂无审阅记录',content:'本章暂无内容修改',figures:'本章暂无插图建议',comments:'本章暂无评论'}[tab];
       activate(current.find(item=>item.key===views[tab].selected));
       showRoles();
-      if(chapter&&!building)updateUnread?.(chapter,[...comments,...selections],views.comments.choice,toggle);
+      if(chapter&&!building)updateUnread?.(chapter,[...comments,...selections],heading,toggle);
     }
     function reveal(item,center=true){
       setOpen(true);
@@ -2729,16 +2743,30 @@ globalThis.StudioDetails = (() => {
       const {id,k,round:stage,card}=item;
       if(stage!==round)return;
       const actions=node('div','md-actions');
-      for(const accept of [true,false]){
-        const text=accept?'同意':'不同意';
-        actions.append(button(accept?'md-accept':'md-reject',text,reviewers[stage]+'，'+text+name(k)+'的建议',event=>{
+      for(const accept of activeRole&&stage===1?[true,false,'discuss']:[true,false]){
+        const text=accept==='discuss'?'待讨论':accept?'同意':'不同意';
+        actions.append(button(accept==='discuss'?'md-discuss':accept?'md-accept':'md-reject',text,reviewers[stage]+'，'+text+name(k)+'的建议',event=>{
           if(event?.detail>1||round!==stage||!current.includes(item))return;
           finishComment();
           // A review and the comment typed directly below it travel together.
-          if(!item.post())return;
+          const warn=message=>{
+            let notice=card.querySelector('.md-action-warning');
+            if(!notice){
+              notice=node('p','md-action-warning');notice.setAttribute('role','alert');card.append(notice);
+            }
+            notice.textContent=message;
+          };
+          if(activeRole&&[...card.querySelectorAll('.md-thread textarea')].some(el=>el.value.trim())){
+            warn('还有未发送的回复，请先发送或清空，再审阅。');return;
+          }
+          if(!item.post()){if(activeRole)warn('留言尚未提交，请检查同步状态后重试。');return}
           activate(item);
           const decide=item.figure?onDecideFigure:onDecide;
-          if(decide(id,accept,stage)&&onSubmit){
+          if(!decide(id,accept,stage)){
+            if(activeRole)warn('审阅尚未提交，请核对同步状态和当前轮次。');
+            return;
+          }
+          if(onSubmit){
             revision++;setFeedbackStatus({ok:true,message:'审阅已更新，可提交全书意见'});
             if(active?.id===id)reveal(active);
           }
@@ -2771,9 +2799,9 @@ globalThis.StudioDetails = (() => {
       const proposal=figure||proposals.get(id);
       const decision=decisions.get(id);
       const state=figure?StudioReview.figureStatus(chapter,id):decision?.status;
-      const stage=item.round=figure?(state==='pending'?1:state==='firstAccepted'?2:null):pending.get(id);
+      const stage=item.round=figure?(state==='pending'?1:['firstAccepted','discussion'].includes(state)?2:null):pending.get(id);
       item.second=stage===2||decision?.round===2;
-      const rejected=state==='rejected';
+      const rejected=item.rejected=state==='rejected';
       const kind=rejected?'rejected':stage?'assistant':'manual';
       const card=item.card=node('article','md-change md-'+kind);
       card.dataset.slot='card';card.dataset.k=String(k);card.dataset.kind=item.tab;card.dataset.id=id;
@@ -2782,10 +2810,10 @@ globalThis.StudioDetails = (() => {
       if(!figure&&!rejected)card.dataset.stage=manual?manual.stage:
         stage===1?'pending':stage===2?'first':'second';
       const bar=node('div','md-bar');
-      const label=stage===2?'一审通过，待二审':stage===1?'待一审':
+      const label=state==='discussion'?'待讨论 · 待二审':stage===2?'一审通过，待二审':stage===1?'待一审':
         rejected?(decision?.round===2?'二审不同意':decision?.round===1?'一审不同意':'已撤回'):
-        manual?'手改':decision?.round===2?'两审通过':'已同意';
-      const status={pending:'待审',first:'一审通过',second:'二审已确认'}[card.dataset.stage];
+        manual?'手改':decision?.round===2?(activeRole?'二审已确认':'两审通过'):'已同意';
+      const status=state==='discussion'?label:{pending:'待审',first:'一审通过',second:'二审已确认'}[card.dataset.stage];
       const badge=node('span','md-origin md-'+kind,status?(manual?'手改 · ':'')+status:label);
       badge.dataset.slot='badge';bar.dataset.slot='card-header';
       bar.append(node('b','',name(k)+(figure?' · 插图':'')),badge);
@@ -2894,7 +2922,7 @@ globalThis.StudioDetails = (() => {
               card.append(byline(person,batch?.at,!target.manual),node('b','md-bar',label));
               const context=proposal||figure||original;
               if(context?.title||context?.note)card.append(node('p','md-action detail-note',context.title||context.note));
-              parent={key,k,card,tab:'comments',at:target.fromB,priority:1,order:comments.length,target};
+              parent={key,k,card,rejected:decisions.get(id)?.status==='rejected',tab:'comments',at:target.fromB,priority:1,order:comments.length,target};
               if(!unlinked)clickable(parent,label);
               archives.set(key,parent);
             }
@@ -2948,7 +2976,7 @@ globalThis.StudioDetails = (() => {
     }
     function revealNewSelection(){
       const newest=selections.at(-1);
-      if(tab==='comments'&&waitingSelection!=null&&newest?.note.seq>waitingSelection){
+      if((activeRole||tab==='comments')&&waitingSelection!=null&&newest?.note.seq>waitingSelection){
         waitingSelection=null;
         reveal(newest);
       }
@@ -2981,7 +3009,7 @@ globalThis.StudioDetails = (() => {
       const next=all?[]:edits.filter(item=>item.k!==k);
       const include=(item,tab,key,at=0)=>{
         const previous=prior.get(key);
-        if(previous&&previous.card.contains(document.activeElement)&&document.activeElement.classList.contains('md-comment')){
+        if(previous&&(!activeRole||previous.rejected===(decisions.get(item.id)?.status==='rejected'))&&previous.card.contains(document.activeElement)&&document.activeElement.classList.contains('md-comment')){
           next.push(previous);return;
         }
         Object.assign(item,{tab,key,at,priority:0,order:next.length,owner:c});
@@ -3091,7 +3119,8 @@ globalThis.StudioRemote=(()=>{
     }
     function review(k,id,round,accept){
       if(failure||role!==round||!role||queue.some(op=>op.kind==='review'))return false;
-      return push({kind:'review',k,id,round,accept});
+      if(accept==='discuss')return round===1&&push({kind:'review',k,id,round,action:'discuss'});
+      return typeof accept==='boolean'&&push({kind:'review',k,id,round,accept});
     }
     function localInputs(){
       const items=new Map();
@@ -3286,7 +3315,7 @@ globalThis.StudioCommentReview=(()=>{
    seen.add(id);
    if(!nonempty(id)||blocked.has(id)||!Number.isInteger(k)||typeof rows[k]!=='string')return;
    const d=decisions.get(id);
-   if(d&&(d.k!==k||d.status!=='firstAccepted'||d.round!==1))return;
+   if(d&&(d.k!==k||!['firstAccepted','discussion'].includes(d.status)||d.round!==1))return;
    const round=d?2:1;
    if(onlyRound&&round!==onlyRound)return;
    if(!figure){
@@ -3382,7 +3411,7 @@ globalThis.StudioCommentReview=(()=>{
    if(e.kind==='review'){
     // A replacement can preserve a formal first pass. Require evidence
     // both of that pass and of a comment after the latest content change.
-    if(e.round===1&&e.accept===true)firstPass.set(e.id,e.seq);
+    if(e.round===1&&(e.accept===true||e.action==='discuss'))firstPass.set(e.id,e.seq);
     else firstPass.delete(e.id);
     item.commentSeq=null;
     continue
@@ -3406,7 +3435,8 @@ function chapterCounts(c,state){
  const figures=new Set((c.figures||[]).map(f=>f.id));
  for(const p of StudioReview.pending(c))items.set(p.id,p.round===2?1:0);
  for(const id of figures){
-  const stage=['pending','firstAccepted','accepted'].indexOf(StudioReview.figureStatus(c,id));
+  const status=StudioReview.figureStatus(c,id);
+  const stage=status==='discussion'?1:['pending','firstAccepted','accepted'].indexOf(status);
   if(stage>=0&&stage<2)items.set(id,stage);
  }
  const comments=StudioCommentReview.queue(c,state);
@@ -3430,7 +3460,7 @@ function mountDirectory(chapters,session){
  const total=table.tFoot.rows[0],body=table.tBodies[0];
  const rule=document.createElement('div');
  rule.id='statsRule';
- rule.innerHTML='先审红点，再审蓝点。已留言待修改的项目不计入待审核。';
+ rule.innerHTML='先审红点，再审蓝点。待讨论计入二轮。已留言待修改的项目不计入待审核。';
  function put(tr,values){
   for(let i=0;i<labels.length;i++){
    const text=values?String(values[i]):'—';
@@ -3742,7 +3772,7 @@ function figureSlot(id){
 }
 function setFigureStatus(slot,fig){
  const status=StudioReview.figureStatus(ch,fig.id);
- const label=status==='accepted'?'两审通过':status==='firstAccepted'?'待二审':'待一审';
+ const label=status==='discussion'?'待讨论 · 待二审':status==='accepted'?'二审已确认':status==='firstAccepted'?'待二审':'待一审';
  slot.dataset.status=status;
  slot.querySelector('.figure-status').textContent='插图 · '+label;
  slot.setAttribute('aria-label','审阅插图《'+fig.title+'》，'+label);
@@ -4173,7 +4203,7 @@ function decideReview(id,accept,stage){
 function decideFigure(id,accept,stage){
  const f=ch.figures?.find(p=>p.id===id);
  const expected=StudioReview.figureStatus(ch,id);
- return !!f&&expected===(stage===1?'pending':'firstAccepted')&&remote.review(f.k,id,stage,accept);
+ return !!f&&(stage===1?expected==='pending':['firstAccepted','discussion'].includes(expected))&&remote.review(f.k,id,stage,accept);
 }
 function setStatus(state){
  lastSync=state;
@@ -4193,7 +4223,7 @@ function showInputs(items,collision){
  put('p',collision?'当前输入没有覆盖其他人的修改。载入新版后，仍可在本页查看和复制下方文字。':
   '这些输入仅留在本页，未再次提交。请核对新版后自行合并，退出前复制需要的内容。');
  for(const item of items){
-   const action=item.replyTo?'回复':item.kind==='edit'?'正文':item.kind==='comment'?'留言':item.kind==='selection'?'选区评论':item.accept?'同意':'不同意';
+   const action=item.replyTo?'回复':item.kind==='edit'?'正文':item.kind==='comment'?'留言':item.kind==='selection'?'选区评论':item.action==='discuss'?'待讨论':item.accept?'同意':'不同意';
    put('h3','第 '+item.chapter+' 章 · '+(item.k?'第 '+item.k+' 段':'标题')+' · '+action);
    if(item.targetLabel)put('p',item.targetLabel);
    if(item.rootText)put('blockquote',item.rootText).className='input-recovery';

@@ -946,3 +946,24 @@ dialog.wide .static-art{min-width:680px}
 #detailToggle{position:relative}
 #detailToggle .unread-dots{display:inline-flex;position:absolute;right:1px;top:1px;gap:2px}
 #detailToggle .unread-dot{display:block;box-shadow:0 0 0 1px white}
+
+/* One shared review list. Rejected items remain available with their threads. */
+#detailPanel .md-top{gap:6px;padding-inline:12px;flex-wrap:wrap}
+#detailPanel .md-top h2{display:flex;align-items:center;cursor:pointer}
+#detailPanel .md-caption{display:none}
+#detailPanel .md-rounds{margin-left:0;font-size:11px;padding:2px 5px}
+#detailPanel .md-show-hidden{display:inline-flex;gap:5px;align-items:center;margin-left:auto;color:var(--muted);font-size:12px;cursor:pointer;white-space:nowrap;min-height:32px}
+#detailPanel .md-show-hidden input{appearance:none;margin:0;width:24px;height:14px;border-radius:8px;background:#b5b5b5;padding:2px;border:0;cursor:pointer}
+#detailPanel .md-show-hidden input:before{display:block;content:"";width:10px;height:10px;border-radius:50%;background:white}
+#detailPanel .md-show-hidden input:checked{background:#4b596b}
+#detailPanel .md-show-hidden input:checked:before{transform:translateX(10px)}
+#detailPanel .md-show-hidden input:focus-visible{outline:2px solid #2463b6;outline-offset:2px}
+#detailPanel .md-actions button{padding-inline:6px;white-space:nowrap}
+#detailPanel .md-discuss,#detailPanel .sh-discuss .sh-action{color:#215994}
+#detailPanel .md-action-warning{font-size:13px;color:#a12b25;margin:0}
+body.details-narrow #detailPanel .md-top{grid-area:1/1/2/-1}
+body.details-narrow #detailPanel .md-top h2{display:flex}
+body.details-narrow #detailPanel .md-scroll{grid-area:2/1/3/-1}
+@media(max-width:560px){
+ body.details-narrow #detailPanel{grid-template-rows:auto minmax(0,1fr)}
+}
