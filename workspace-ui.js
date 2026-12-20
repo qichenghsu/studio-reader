@@ -2529,9 +2529,9 @@ function paintReviewWork(chapter,tab,toggle){
     if(header)mark(header,work?.pending.get(id)===selected?selected:0);
     if(!badge)continue;
     if(id.startsWith('manual-')&&badge.textContent==='手改 · 待审')badge.textContent='手改';
-    if(work?.feedback.has(id)&&Number(card.dataset.round)===selected){
+    if((work?.feedback.has(id)||work?.linked.has(id))&&Number(card.dataset.round)===selected){
       badge.dataset.original??=badge.textContent;
-      badge.textContent='已反馈，需修改';
+      badge.textContent=work.linked.has(id)?'随图待审':'已反馈，需修改';
     }else if(badge.dataset.original!=null){
       badge.textContent=badge.dataset.original;
       delete badge.dataset.original;
@@ -3739,6 +3739,7 @@ globalThis.StudioCommentReview=(()=>{
    if(!item)return;
    item.revisionSeq=seq;
    item.commentSeq=null;
+   delete item.linkedTask;
   }
   // Track the surviving proposal through hand edits on its row. External
   // typing shifts an anchor without changing the suggestion. Reuse the
@@ -3895,6 +3896,48 @@ globalThis.StudioCommentReview=(()=>{
    }
    return result.get(e.id)?.k===e.k?[e.id]:[];
   }
+  // An art replacement may answer individual messages posted on its
+  // carrier. Never advance the text revision or discard other messages.
+  function drawing(fig){
+   const tree=fig?.art?.tree;
+   if(!list(tree)||tree[0]!=='svg'||!list(tree[3])||!tree[3].length)return null;
+   // Object key order and accessibility descriptions aren't drawing changes.
+   return JSON.stringify(tree,(_,v)=>list(v)?(['title','desc'].includes(v[0])?null:v):
+    v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  }
+  function replaced(op,fig){
+   const match=x=>x?.id===fig.id&&x.k===fig.k;
+   const changes=op.changes.filter(match);
+   if(changes.length!==1||changes[0].action!=='replace'||!match(changes[0].previous))return false;
+   // For a historical operation the next replacement holds its actual
+   // result. Comparing only with today's art would validate earlier no-ops.
+   const next=events.slice(op.seq).find(e=>!undone.has(e.seq)&&e.kind==='proposal'&&
+    e.action==='art-attach'&&e.figureIds?.includes(fig.id));
+   const after=next?next.changes?.find(match)?.previous:fig;
+   if(!match(after))return false;
+   const a=drawing(changes[0].previous),b=drawing(after);
+   return a&&b&&a!==b;
+  }
+  const handled=new Map();
+  for(const op of events){
+   if(op.kind!=='proposal'||op.action!=='art-attach'||op.operation!=='apply'||undone.has(op.seq)||
+      !list(op.handledFeedback)||!list(op.figureIds)||!list(op.changes))continue;
+   for(const ref of op.handledFeedback){
+    const {figureId:f,suggestionId:id,seq,round}=ref||{};
+    const p=sources.get(id),fig=chapter.figures.find(x=>x.id===f);
+    if(!fig||!p||p.requiresFigure!==f||blocked.has(f)||!op.figureIds.includes(f)||!replaced(op,fig)||
+       !Number.isSafeInteger(seq)||seq<1||seq>=op.seq||result.get(id).round!==round)continue;
+    const note=events[seq-1];
+    if(note.kind!=='comment'||note.id!==id||note.k!==p.k||note.round!==round||
+       intervals.some(x=>x.start<seq&&seq<x.end&&x.ids.includes(f)))continue;
+    const vote=events.slice(0,seq-1).findLast(e=>e.kind==='review'&&e.id===f&&e.k===fig.k);
+    if(round===1?vote:!(vote?.round===1&&(vote.accept===true||vote.action==='discuss')))continue;
+    if(events.slice(seq,op.seq-1).some(e=>!undone.has(e.seq)&&(
+       (e.kind==='review'&&(e.id===id||e.id===f))||
+       (e.kind==='proposal'&&(e.id===f||e.figureIds?.includes(f)||e.changes?.some(x=>x?.id===f))))))continue;
+    handled.set(seq,f);
+   }
+  }
   for(const e of events){
    if(e.kind==='proposal')continue;
    if(e.kind==='edit'){
@@ -3918,6 +3961,10 @@ globalThis.StudioCommentReview=(()=>{
     if(!item||e.seq<=item.revisionSeq||round!==item.round)continue;
     if(round===2&&!firstPass.has(id))continue;
     if(intervals.some(x=>x.start<e.seq&&e.seq<x.end&&x.ids.includes(id)))continue;
+    if(handled.has(e.seq)&&id===e.id){
+     item.linkedTask=handled.get(e.seq);
+     continue;
+    }
     item.commentSeq=e.seq;
    }
   }
@@ -3963,7 +4010,16 @@ function chapterWork(c,state){
   if(answered)feedback.add(id);
   else {counts[stage]++;pending.set(id,stage+1)}
  }
- return {counts,pending,feedback}
+ // Both decisions remain available. Only the current figure carries the
+ // shared reminder, and only while both cards would otherwise be pending.
+ const linked=new Set();
+ for(const [id,round] of pending){
+  const figure=comments.get(id)?.linkedTask;
+  if(figure&&pending.get(figure)===round){
+   pending.delete(id);counts[round-1]--;linked.add(id);
+  }
+ }
+ return {counts,pending,feedback,linked}
 }
 
 function mountDirectory(chapters,session){
