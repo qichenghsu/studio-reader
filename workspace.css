@@ -886,11 +886,10 @@ dialog.wide .static-art{min-width:680px}
 #toc table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
 #toc :is(td,th){padding:0;font-weight:500;text-align:center;font-size:13px}
 #toc tr>:first-child{text-align:left}
-#toc tr>:nth-child(2){width:34px;color:#924300}
-#toc tr>:nth-child(3){width:34px;color:#ab2f45}
-#toc tr>:nth-child(4){width:34px;color:#174e8b}
-#toc tr>:nth-child(5){width:34px;color:#973455}
-#toc tr>:nth-child(6){width:34px;color:#17633c}
+#toc tr>:nth-child(2){--dot:#c53239;width:48px}
+#toc tr>:nth-child(3){--dot:#2463b6;width:48px}
+#toc .todo-count{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:50%;font:600 12px/1 var(--ui);font-variant-numeric:tabular-nums;color:white;background:var(--dot)}
+#toc .todo-empty{color:var(--muted);font-weight:400}
 #toc thead,#toc tfoot{position:sticky;z-index:2;background:var(--sidebar,#fafafa)}
 #toc thead{top:0}
 #toc tfoot{bottom:0}
@@ -933,3 +932,17 @@ dialog.wide .static-art{min-width:680px}
  #toc:not(.stats-open) tr td{font-size:12px;width:auto;min-width:2.2ch;margin-inline:2px}
  #aside #toc:not(.stats-open) button{width:auto;max-width:46vw;min-height:38px;padding:4px 6px}
 }
+
+/* Each published reply stays in the original card, including on narrow screens. */
+#detailPanel .md-inline{display:grid;min-width:0;gap:5px;padding:12px 0 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+#detailPanel .md-inline .md-avatar{width:23px;height:23px;font-size:12px}
+#detailPanel .md-inline .md-response{padding-left:9px}
+.unread-dots{display:inline-flex;gap:3px;margin-left:3px;align-items:center;flex:none;pointer-events:none}
+.unread-dot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:#737373}
+.unread-dot[data-round="1"]{background:#ce2737}
+.unread-dot[data-round="2"]{background:#2264bb}
+#detailPanel .md-byline .unread-dots{order:-1;margin-left:0}
+#detailPanel .md-byline:has(.unread-dots){gap:5px}
+#detailToggle{position:relative}
+#detailToggle .unread-dots{display:inline-flex;position:absolute;right:1px;top:1px;gap:2px}
+#detailToggle .unread-dot{display:block;box-shadow:0 0 0 1px white}
