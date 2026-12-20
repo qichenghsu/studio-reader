@@ -3399,28 +3399,109 @@ globalThis.StudioCommentReview=(()=>{
     if(result.get(e.id)?.revisionSeq===0)reset(e.id,e.seq);
    }else return new Map();
   }
+  // Legacy selections have no round. Only use the same account's unambiguous
+  // server-issued history in this chapter. A recorded member (0) stays a member.
+  const roles=new Map();
   for(const e of events){
-   if(e.kind==='proposal'||e.kind==='selection')continue;
+   if(!['review','comment','selection'].includes(e.kind)||!nonempty(e.actor?.id)||![0,1,2].includes(e.round))continue;
+   if(!roles.has(e.actor.id))roles.set(e.actor.id,new Set());
+   roles.get(e.actor.id).add(e.round);
+  }
+  function postedRound(e){
+   if(e.round!==undefined||e.kind!=='selection')return e.round;
+   const known=roles.get(e.actor.id);
+   return known?.size===1?[...known][0]:0;
+  }
+  // Resolve exactly as the reader does, on an isolated model of the committed
+  // snapshot. Use proposal spans, not the wider painted sentence or entire row.
+  let model;
+  const ranges=new Map(),linked=new Map();
+  function rowRanges(k){
+   if(ranges.has(k))return ranges.get(k);
+   const {a,b}=model.rows[k],out=[],ops=StudioReview.diff(model,k);
+   const add=(id,side,from,to)=>{if(to>from)out.push({id,side,from,to})};
+   for(const id of textRows.get(k)||[]){
+    const p=pending.get(id),source=sources.get(id);
+    add(id,'b',p.start,p.start+p.after.length);
+    if(!p.partial&&source.base===a&&a.startsWith(p.before,source.start)&&p.before===source.before)
+     add(id,'a',source.start,source.start+p.before.length);
+    for(const op of ops.filter(o=>o.id===id)){
+     add(id,'a',op.fromA,op.toA);
+     if(!/[\r\n\u2028\u2029]/.test(b.slice(op.fromB,op.toB)))continue;
+     // The last newline can end the proposal immediately before its visible
+     // head. Do not extend across another edit or a sentence terminator.
+     for(const [side,line,start] of [['a',a,op.toA],['b',b,op.toB]]){
+      if(side==='a'&&a[start]!==b[op.toB])continue;
+      const stop=ops.find(other=>other!==op&&other.fromB>=op.toB);
+      let end=start,n=0;
+      for(const ch of line.slice(start,stop?.[side==='a'?'fromA':'fromB'])){
+       if(/[\r\n\u2028\u2029]/.test(ch))break;
+       end+=ch.length;
+       if(!/\s/u.test(ch))n++;
+       if(n===6||/[。！？!?；;…｡．.]/u.test(ch))break;
+      }
+      add(id,side,start,end);
+     }
+    }
+   }
+   ranges.set(k,out);return out;
+  }
+  function selectionIds(root){
+   if(linked.has(root.seq))return linked.get(root.seq);
+   const ids=new Set();
+   linked.set(root.seq,ids);
+   if(!globalThis.StudioSelection||!nonempty(root.text)||!nonempty(root.quote))return ids;
+   if(!model){
+    model={...chapter,rows:chapter.rows.map((row,k)=>({...row,b:rows[k]}))};
+    StudioReview.init(model,review);
+   }
+   const pos=StudioSelection.resolve(model,root);
+   if(!pos)return ids;
+   for(let k=pos.k;k<=pos.endK;k++){
+    if(!textRows.has(k))continue;
+    const from=k===pos.k?pos.start:0,to=k===pos.endK?pos.end:model.rows[k][pos.side].length;
+    if(from>=to)continue;
+    for(const r of rowRanges(k))if(pos.side===r.side&&from<r.to&&to>r.from)ids.add(r.id);
+   }
+   return ids;
+  }
+  function targets(e){
+   if(e.kind==='selection')return selectionIds(e);
+   if(e.posted!==true||e.editSeq!=null)return [];
+   if(e.replyTo!=null){
+    const ref=e.replyTo,root=events[ref.seq-1];
+    if(!root||root.seq!==ref.seq||root.seq>=e.seq||root.kind!==ref.kind||root.k!==e.k||
+       root.replyTo||root.editSeq!=null||!nonempty(root.text))return [];
+    if(root.kind==='selection')return e.id==='selection-'+root.seq?selectionIds(root):[];
+    if(root.kind!=='comment'||root.posted!==true||root.id!==e.id)return [];
+   }
+   return result.get(e.id)?.k===e.k?[e.id]:[];
+  }
+  for(const e of events){
+   if(e.kind==='proposal')continue;
    if(e.kind==='edit'){
     if(!Number.isInteger(e.k))return new Map();
     edit(e);continue
    }
-   if(e.kind!=='comment'&&e.kind!=='review')return new Map();
-   const item=result.get(e.id);
-   if(!item||item.k!==e.k)continue;
    if(e.kind==='review'){
-    // A replacement can preserve a formal first pass. Require evidence
-    // both of that pass and of a comment after the latest content change.
+    const item=result.get(e.id);
+    if(!item||item.k!==e.k)continue;
     if(e.round===1&&(e.accept===true||e.action==='discuss'))firstPass.set(e.id,e.seq);
     else firstPass.delete(e.id);
     item.commentSeq=null;
-    continue
+    continue;
    }
-   if(intervals.some(x=>x.start<e.seq&&e.seq<x.end&&x.ids.includes(e.id)))continue;
-   if(e.seq<=item.revisionSeq||e.posted!==true||e.replyTo!=null||e.editSeq!=null||!nonempty(e.text)||
-      !nonempty(e.actor?.id)||(actorId&&e.actor.id!==actorId)||e.round!==item.round)continue;
-   if(item.round===2&&!firstPass.has(e.id))continue;
-   item.commentSeq=e.seq;
+   if(!['comment','selection'].includes(e.kind))return new Map();
+   if(!nonempty(e.text)||!nonempty(e.actor?.id)||(actorId&&e.actor.id!==actorId))continue;
+   const round=postedRound(e);
+   if(round!==1&&round!==2)continue;
+   for(const id of targets(e)){
+    const item=result.get(id);
+    if(!item||e.seq<=item.revisionSeq||round!==item.round)continue;
+    if(round===2&&!firstPass.has(id))continue;
+    if(intervals.some(x=>x.start<e.seq&&e.seq<x.end&&x.ids.includes(id)))continue;
+    item.commentSeq=e.seq;
+   }
   }
   for(const id of blocked)result.delete(id);
   return result
@@ -3456,16 +3537,18 @@ function mountDirectory(chapters,session){
  const rows=new Map(),table=document.createElement('table');
  table.setAttribute('aria-label','各章审阅进度');
  table.setAttribute('aria-describedby','statsRule');
- table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col">一轮<br>待审核</th><th scope="col">二轮<br>待审核</th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td><td></td></tr></tfoot>';
+ table.innerHTML='<thead><tr><th scope="col">章节</th><th scope="col">一轮待审核</th><th scope="col">二轮待审核</th></tr></thead><tbody></tbody><tfoot><tr><th scope="row">全书合计</th><td></td><td></td></tr></tfoot>';
  const total=table.tFoot.rows[0],body=table.tBodies[0];
  const rule=document.createElement('div');
  rule.id='statsRule';
  rule.innerHTML='先审红点，再审蓝点。待讨论计入二轮。已留言待修改的项目不计入待审核。';
  function put(tr,values){
   for(let i=0;i<labels.length;i++){
-   const text=values?String(values[i]):'—';
+   const text=values?(values[i]?String(values[i]):''):'—';
    const cell=tr.cells[i+1];
+   cell.setAttribute('aria-label',labels[i]+(values?' '+values[i]:'读取中'));
    if(cell.textContent===text)continue;
+   if(!text){cell.replaceChildren();continue}
    const count=document.createElement('span');
    count.className=values?.[i]?'todo-count':'todo-empty';
    count.textContent=text;cell.replaceChildren(count);
@@ -3645,7 +3728,7 @@ let navBook,navCurrent;
 // own scroll positions, including when the strip changes orientation.
 function revealChapter(button){
  if(!button)return;
- const bounds=chapterNav.getBoundingClientRect(),item=button.getBoundingClientRect();
+ const bounds=chapterNav.getBoundingClientRect(),item=button.closest('tr').getBoundingClientRect();
  const clip={left:bounds.left,right:bounds.right,top:bounds.top+chapterNav.querySelector('thead').offsetHeight,
   bottom:bounds.bottom-chapterNav.querySelector('tfoot').offsetHeight};
  if(item.top<clip.top)chapterNav.scrollTop+=item.top-clip.top-4;

@@ -886,15 +886,25 @@ dialog.wide .static-art{min-width:680px}
 #toc table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
 #toc :is(td,th){padding:0;font-weight:500;text-align:center;font-size:13px}
 #toc tr>:first-child{text-align:left}
-#toc tr>:nth-child(2){--dot:#c53239;width:48px}
-#toc tr>:nth-child(3){--dot:#2463b6;width:48px}
-#toc .todo-count{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:50%;font:600 12px/1 var(--ui);font-variant-numeric:tabular-nums;color:white;background:var(--dot)}
+#toc tr>:nth-child(2){--dot:#c53239;width:auto}
+#toc tr>:nth-child(3){--dot:#2463b6;width:auto}
+#toc .todo-count{display:inline-grid;place-items:center;box-sizing:border-box;min-width:15px;height:15px;padding:0 4px;border-radius:10px;font:600 10.5px/15px var(--ui);font-variant-numeric:tabular-nums;color:white;background:var(--dot)}
+#toc table,#toc :is(thead,tbody,tfoot){display:block}
+#toc tr{display:flex;align-items:center}
+#toc tr>:first-child{min-width:0}
+#toc thead th:first-child{flex:1}
+#toc thead th:not(:first-child){color:var(--dot);margin-right:7px}
+#toc tr td{flex:none;line-height:15px;margin-right:4px;transform:translateY(-3px)}
+#toc tr td:empty{display:none}
+
 #toc .todo-empty{color:var(--muted);font-weight:400}
 #toc thead,#toc tfoot{position:sticky;z-index:2;background:var(--sidebar,#fafafa)}
 #toc thead{top:0}
 #toc tfoot{bottom:0}
 #toc thead th{padding:7px 0;font-size:12px;line-height:1.35;border-bottom:1px solid var(--line)}
-#toc tfoot :is(th,td){padding:10px 0;font-weight:600;border-top:1px solid var(--line)}
+#toc tfoot tr{border-top:1px solid var(--line)}
+#toc tfoot :is(th,td){padding:10px 0;font-weight:600}
+#toc tfoot tr th:first-child{padding-right:7px}
 #toc :is(thead,tfoot) th:first-child{padding-left:6px}
 #toc tbody tr{cursor:pointer}
 #toc tbody tr:hover{background:var(--secondary)}
@@ -920,7 +930,10 @@ dialog.wide .static-art{min-width:680px}
  #toc.stats-open button[aria-current]::before{top:25%;left:0;width:2px;height:50%}
 }
 @media(min-width:900px) and (max-width:1151px){
- #toc:not(.stats-open) td{display:none}
+ #toc:not(.stats-open) tr{flex-wrap:wrap;justify-content:center;padding-bottom:3px}
+ #toc:not(.stats-open) tr th{width:100%}
+ #toc:not(.stats-open) tr td{margin:0 1px;transform:none}
+ #toc:not(.stats-open) .todo-count{padding-inline:2px}
  #aside #toc:not(.stats-open) button{justify-content:center;padding-inline:0}
 }
 @media(max-width:899px){
@@ -929,7 +942,7 @@ dialog.wide .static-art{min-width:680px}
  #toc:not(.stats-open) table{display:block}
  #toc:not(.stats-open) tbody{display:flex;align-items:center;gap:4px;width:max-content}
  #toc:not(.stats-open) tr{display:flex;align-items:center;border-radius:6px;padding-right:5px}
- #toc:not(.stats-open) tr td{font-size:12px;width:auto;min-width:2.2ch;margin-inline:2px}
+ #toc:not(.stats-open) tr td{width:auto;margin-right:3px}
  #aside #toc:not(.stats-open) button{width:auto;max-width:46vw;min-height:38px;padding:4px 6px}
 }
 
