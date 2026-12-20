@@ -2457,7 +2457,42 @@ globalThis.StudioHistory=(()=>{
 // Member identity is assigned by the authenticated server. Only immutable
 // published notes appear in the review filters, never another person's draft.
 const typing=new WeakMap();
+// Keep the paragraph and its receipt observer. Only editorial sources reach
+// this renderer; ordinary comments, quotations and manual edits stay literal.
+function formatExplanation(p,text,chapter,source){
+  if(typeof text!=='string'||!text.trim())return;
+  const first=/^\s*改了什么(?:[ \t]*[：:]|(?=\s))/.exec(text);
+  const rest=first&&text.slice(first[0].length);
+  // Prefer a heading on its own line over the same words inside a quotation.
+  const second=rest&&(/^[ \t]*为什么(?:[ \t]*[：:]|(?=\s))/m.exec(rest)||
+    /(?<![“「『"‘])为什么[ \t]*[：:]/.exec(rest));
+  let change,why;
+  if(second){
+    change=rest.slice(0,second.index);
+    why=rest.slice(second.index+second[0].length);
+  }else if(source){
+    const reply=!chapter.figures.includes(source);
+    if(reply?!source.editorTarget:['inactive','rejected'].includes(StudioReview.figureStatus(chapter,source.id)))return;
+    const map=chapter.displayLabels?.[reply?'replies':'figures'];
+    const key=reply?source.seq:source.id;
+    if(!map||typeof map!=='object'||Array.isArray(map)||!Object.hasOwn(map,key))return;
+    const entry=map[key];
+    if(entry?.original!==text)return;
+    ({change,why}=entry);
+  }
+  if(![change,why].every(s=>typeof s==='string'&&s.trim()))return;
+  p.classList.add('md-explanation');
+  p.replaceChildren();
+  for(const [title,body] of [[second?first[0]:'改了什么',change],[second?second[0]:'为什么',why]]){
+    const heading=document.createElement('strong'),content=document.createElement('span');
+    heading.textContent=title.trim();
+    content.textContent=body.trim();
+    // Preserve literal whitespace for textContent without extra blank lines.
+    p.append(title.match(/^\s*/)[0],heading,body.match(/^\s*/)[0],content,body.match(/\s*$/)[0]);
+  }
+}
 const collaborationCards={
+  formatExplanation,
   trackInput(c,k,before){
     const row=c.rows[k];
     if(typing.get(row)?.events!==remote.events)typing.set(row,{events:remote.events,before});
@@ -2503,16 +2538,15 @@ function receipt(key,save=false){
     return receiptMemory.has(key)||localStorage.getItem(key)==='1';
   }catch{return receiptMemory.has(key)}
 }
+// A trusted editor response belongs to the thread, not either reviewer.
+// Filter individual events, never a whole thread or an author's display name.
+const editorialReply=e=>e?.kind==='comment'&&e.actor?.id==='assistant:codex';
 function discussionRound(note,events,root){
   function recorded(e){
     if(e?.round===1||e?.round===2)return e.round;
     return e?.actor?.role==='first'?1:e?.actor?.role==='second'?2:0;
   }
   if(recorded(note))return recorded(note);
-  if(note.actor?.id==='assistant:codex'&&note.round===0&&note.inReplyToSeq){
-    const target=events.find(e=>e.seq===note.inReplyToSeq);
-    if(target?.replyTo?.seq===root?.seq&&target.id===note.id&&recorded(target))return recorded(target);
-  }
   if(root&&recorded(root))return recorded(root);
   // Selections used to omit round. Only use unambiguous historical evidence.
   const roles=new Set(events.filter(e=>e.actor?.id===note.actor?.id&&
@@ -2531,6 +2565,7 @@ function reviewGroups(chapter,items,comments,decisions){
   if((discussionRound(item.note,events)||1)===round)threads.add(root);
  }
  for(const e of events){
+  if(editorialReply(e))continue;
   const root=roots.get(e.replyTo?.seq);
   if(root&&(discussionRound(e,events,root.note)||1)===round)threads.add(root.parent||root);
  }
@@ -2581,8 +2616,8 @@ function paintReviewWork(chapter,tab,toggle){
       slot.querySelector('.figure-status').textContent='插图 · 已反馈，需修改';
       slot.setAttribute('aria-label','审阅插图《'+fig.title+'》，已反馈，需修改');
     }else setFigureStatus(slot,fig);
-    const status=slot.dataset.status;
-    slot.dataset.stage=status==='accepted'?'second':['firstAccepted','discussion'].includes(status)?'first':'pending';
+    if(pending===selected)slot.dataset.stage=pending===1?'pending':'first';
+    else delete slot.dataset.stage;
     const image=slot.querySelector(':scope > .book-figure');
     if(image)image.setAttribute('aria-label',slot.getAttribute('aria-label')+'，定位审阅卡并显示评论按钮');
   }
@@ -2609,7 +2644,7 @@ collaborationCards.updateUnread=(chapter,items,tab,toggle,groupsByCard)=>{
   const entries=[],targets=new Set([tab,toggle]);
   let stopped=false;
   function register(node,event,card,root){
-    if(!node||!event?.actor?.id||event.actor.id===viewer||!Number.isSafeInteger(event.seq))return;
+    if(!node||editorialReply(event)||!event?.actor?.id||event.actor.id===viewer||!Number.isSafeInteger(event.seq))return;
     const choice=groupsByCard.get(card);
     if(!choice||(discussionRound(event,events,root)||1)!==selected)return;
     targets.add(choice);
@@ -2858,12 +2893,17 @@ globalThis.StudioDetails = (() => {
     });
   }
   function mount({host,toggle,locate,locateFigure,onResize,onDecide,onDecideFigure,onComment,onSubmit,onUpdate,
-                  events=c=>c.edits||[],listComments,reviewHistory,activeRole,sharedColors,trackInput,updateUnread,viewRound,reviewGroups,onOtherRound}) {
+                  events=c=>c.edits||[],listComments,reviewHistory,activeRole,sharedColors,trackInput,updateUnread,viewRound,reviewGroups,onOtherRound,formatExplanation}) {
     const colorContext=(c,k)=>sharedColors?sharedColors(c,k):{events:events(c)};
     const journal=new Map(),inputKeys=new WeakMap();
     let draftStore;
     const author=note=>note.actor?.name||(activeRole?'未署名':'本机');
     let chapter,analyses,round=1,tab='all',mobileOpen=false,narrow,building=false;
+    function explanation(cls,text,source){
+      const p=node('p',cls,text);
+      formatExplanation?.(p,text,chapter,source);
+      return p;
+    }
     let proposals,pending,decisions,edits=[],selections=[],comments=[],current=[],active;
     const reviewers=['','一审','二审'];
     const title=node('div','md-top'),caption=node('small','md-caption');
@@ -3287,7 +3327,7 @@ globalThis.StudioDetails = (() => {
         card.append(summary);
       }else{
         const note=proposal?.note||(figure?'':brief(ops,''));
-        if(note)card.append(node('p','md-action detail-note',note));
+        if(note)card.append(explanation('md-action detail-note',note,figure));
       }
       if(rejected&&proposal){
         const preview=node('details','md-preview');
@@ -3333,7 +3373,7 @@ globalThis.StudioDetails = (() => {
           row.append(node('div','md-note-source',target?
             '编辑反馈 · 回复 '+target.author+' #'+target.seq:'回复 '+author(root)));
         }
-        row.append(node('p','md-note-text',reply.text));
+        row.append(reply.editorTarget?explanation('md-note-text',reply.text,reply):node('p','md-note-text',reply.text));
         rows.push(row);
       }
       list.replaceChildren(...rows);
@@ -3394,7 +3434,7 @@ globalThis.StudioDetails = (() => {
                 (target.manual?'手改':figure||old?.kind==='figure'||id.startsWith('fig-')?'插图':'建议');
               card.append(byline(person,batch?.at,!target.manual),node('b','md-bar',label));
               const context=proposal||figure||original;
-              if(context?.title||context?.note)card.append(node('p','md-action detail-note',context.title||context.note));
+              if(context?.title||context?.note)card.append(explanation('md-action detail-note',context.title||context.note));
               parent={key,k,card,rejected:decisions.get(id)?.status==='rejected',tab:'comments',at:target.fromB,priority:1,order:comments.length,target};
               if(!unlinked)clickable(parent,label);
               archives.set(key,parent);
@@ -3410,7 +3450,8 @@ globalThis.StudioDetails = (() => {
             card.append(byline(author(note),note.at),node('div','md-note-source',label));
             if(original){
               const preview=node('details','md-preview');
-              preview.append(node('summary','','查看当时的建议'),node('p','',original.note||original.title||original.after||''));
+              preview.append(node('summary','','查看当时的建议'),original.note?
+                explanation('',original.note):node('p','',original.title||original.after||''));
               if(original.items)preview.ontoggle=()=>{
                 if(preview.open&&preview.children.length===2)preview.append(StudioFigures.render(original));
               };
@@ -3769,6 +3810,8 @@ globalThis.StudioRemote=(()=>{
         const restore=ui.prepareRefresh(here.model);
         if(!restore)return;
         for(const {target,model,snapshot} of staged){
+          // Optional book metadata can be removed without a chapter event.
+          if(!Object.hasOwn(model,'displayLabels'))delete target.displayLabels;
           Object.assign(target,model);
           if(target===c)install(c,snapshot);
           else {StudioReview.init(target,snapshot.review);ui.stats(target,snapshot,true)}
@@ -4105,6 +4148,7 @@ globalThis.StudioCommentReview=(()=>{
     continue;
    }
    if(!['comment','selection'].includes(e.kind))return new Map();
+   if(e.actor?.id==='assistant:codex')continue;
    if(!nonempty(e.text)||!nonempty(e.actor?.id)||(actorId&&e.actor.id!==actorId))continue;
    const round=postedRound(e);
    if(round!==1&&round!==2)continue;
@@ -4730,8 +4774,8 @@ for(const pane of [l,r]){
  pane.addEventListener('click',revealEdit);
  for(const ev of ['wheel','touchstart','pointerdown','focus','keydown'])pane.addEventListener(ev,()=>{reading=pane},{passive:true});
  pane.onscroll=()=>{if(reading!==pane)return;if(sync&&!mobile.matches&&other.scrollTop!==pane.scrollTop)other.scrollTop=pane.scrollTop;progress()};
- pane.onmouseover=e=>{const a=e.target.closest('.row');$$('.hover').forEach(x=>x.classList.remove('hover'));if(a)$$('[data-row="'+a.dataset.row+'"]').forEach(x=>x.classList.add('hover'))};
- pane.onmouseleave=()=>$$('.hover').forEach(x=>x.classList.remove('hover'));
+ pane.onpointerover=e=>{if(e.pointerType==='touch')return;const a=e.target.closest('.row');$$('.hover').forEach(x=>x.classList.remove('hover'));if(a)$$('[data-row="'+a.dataset.row+'"]').forEach(x=>x.classList.add('hover'))};
+ pane.onpointerleave=()=>$$('.hover').forEach(x=>x.classList.remove('hover'));
 }
 $('sync').onclick=()=>{sync=!sync;$('sync').setAttribute('aria-pressed',sync);$('sync').innerHTML=svg(sync?'link':'unlink');$('sync').title=sync?'已同步滚动，点击解除':'开启同步滚动';align()};
 function showSide(right){

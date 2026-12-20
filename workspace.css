@@ -875,6 +875,10 @@ body.details-narrow #detailPanel .md-change{padding:12px 14px;gap:8px}
 dialog.wide .dialog-body:has(.static-art){overflow:auto}
 dialog.wide .static-art{min-width:680px}
 #detailPanel .md-change .detail-note{white-space:pre-line;overflow-wrap:anywhere}
+#detailPanel .md-change p.md-explanation{white-space:normal}
+#detailPanel .md-explanation>strong,#detailPanel .md-explanation>span{display:block;white-space:pre-wrap}
+#detailPanel .md-explanation>strong{font-weight:700;color:var(--ink);margin-bottom:2px}
+#detailPanel .md-explanation>span+strong{margin-top:10px}
 /* Keep the indent clickable without painting it alongside the new text. */
 #right .le-break[data-review-id][data-range-to]:has(+.le-text[data-review-id]){background:transparent}
 
@@ -966,12 +970,29 @@ dialog.wide .static-art{min-width:680px}
 
 /* Text already has inline underlines. Size the stage edge to the actual
    drawing, never the figure lead, paired paragraph or expansion controls. */
-.pane .row.changed[data-stage],.pane .row.found{box-shadow:none}
+.pane .row.changed[data-stage],.pane .row.found,#right .row:focus-within{box-shadow:none}
+#right .row:focus-within{background:transparent}
+#right .row:focus-within:is(.hover,.found){background:var(--rail)}
+#panes .row.located,#panes .le-mirror .located{outline:none;background-color:#ffedb9}
+/* Preserve the hit targets and transient selection paint, not a second
+   permanent underline on top of the changed words. */
+#panes .le-note{text-decoration:none}
+#panes .le-indent.le-note{border-bottom:0}
+#panes .le-pin::after,#panes .le-indent.le-note:empty::after{content:none}
 #right .figure-controls{display:none}
-#right .figure-slot>.book-figure{position:relative}
-#right .figure-slot>.book-figure::before{
- content:"";position:absolute;pointer-events:none;left:-9px;inset-block:0;
- width:2px;background:var(--stage-edge);border-radius:1px
+/* Extend into the gutters, keeping the drawing at its full original width.
+   Reserve identical space across review rounds to avoid scroll jumps. */
+#right .figure-slot>.book-figure{
+ --art-gap:clamp(8px,1vw,12px);
+ position:relative;max-width:none;width:calc(100% + 2 * var(--art-gap));
+ margin-inline:calc(-1 * var(--art-gap));padding:var(--art-gap);border-radius:5px
+}
+#right .figure-slot[data-todo-round]>.book-figure{
+ background-color:color-mix(in srgb,var(--stage-bg) 48%,white);
+}
+#right .figure-slot[data-todo-round]>.book-figure::before{
+ content:"";position:absolute;pointer-events:none;left:0;inset-block:0;
+ width:3px;background:var(--stage-edge);border-radius:2px
 }
 
 #detailPanel .md-top{gap:6px;padding-inline:12px;flex-wrap:wrap}
@@ -1036,7 +1057,8 @@ body.details-narrow #detailPanel .md-scroll{grid-area:3/1/4/-1}
 #detailPanel .sc-editor .sc-quote{max-height:3.3em}
 #detailPanel .sc-editor .sc-input{margin:8px 0;min-height:57px;max-height:22dvh;resize:none}
 #detailPanel .sc-buttons button{min-height:34px}
-#right .book-figure[aria-pressed=true]{outline:2px solid #477bab;outline-offset:2px}
+#right .book-figure[aria-pressed=true],#right .figure-slot.located>.book-figure{outline:2px solid #58665f;outline-offset:2px}
+#right .figure-slot.located{outline:none}
 #right .figure-slot:hover{outline:none}
 #right .figure-slot .book-figure:focus-visible{box-shadow:var(--focus-shadow)}
 @media(max-width:954px){
