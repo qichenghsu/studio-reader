@@ -3203,7 +3203,7 @@ selectionPanel=StudioSelection.mount({
   showSide(side==='b');reading=side==='b'?r:l
  }
 });
-function analyzeLine(c,k){return StudioSentences.forRow(c,k,detailPanel.colorContext(c,k))}
+function analyzeLine(c,k){return paragraphMarks(c.rows[k],StudioSentences.forRow(c,k,detailPanel.colorContext(c,k)))}
 function rowStage(analysis){
  const stages=new Set(analysis.right.map(m=>m.stage));
  return stages.has('pending')?'pending':stages.has('first')?'first':stages.has('second')?'second':'';
@@ -3609,6 +3609,57 @@ window.addEventListener('resize',()=>{if(mobile.matches)reading=document.body.cl
 let remote,live=false,composing=false,lastSync={},recovery=[],deferred=false;
 const surface=$('workspace'),startup=$('startup');
 const info=$('saveStatus');
+// Keep the original review operations, comment offsets and card grouping.
+// Only the reader's coloured spans use these smaller UTF-16 intervals.
+function paragraphMarks(row,analysis){
+ if(!analysis.details.length)return analysis;
+ const ops=analysis.details.flatMap(d=>d.ops);
+ const line=/\r\n|[\r\n\u2028\u2029]/gu;
+ const parts=new Map(),ids=new Set();
+ for(const op of ops){
+  if(!op.id||!op.after.match(line))continue;
+  const edits=StudioReview.changes(op.before,op.after);
+  parts.set(op,edits);
+  if(edits.some(d=>op.after.slice(d.fromB,d.toB).match(line)))ids.add(op.id);
+ }
+ if(!ids.size)return analysis;
+ const left=analysis.left.filter(r=>!ids.has(r.id)),right=analysis.right.filter(r=>!ids.has(r.id));
+ const heads=[];
+ for(const op of ops){
+  if(!ids.has(op.id))continue;
+  const {id,source,stage}=op;
+  // A proposal can include unchanged text, several breaks and punctuation.
+  for(const d of parts.get(op)||StudioReview.changes(op.before,op.after)){
+   const a=op.fromA+d.fromA,b=op.fromB+d.fromB,end=op.fromB+d.toB;
+   if(d.toA>d.fromA)left.push({id,source,stage,from:a,to:op.fromA+d.toA});
+   let pos=b;
+   for(const br of row.b.slice(b,end).matchAll(line)){
+    const start=b+br.index;
+    if(start>pos)right.push({id,source,stage,from:pos,to:start});
+    pos=start+br[0].length;
+    // Read beyond the proposal when it ends with the inserted newline.
+    let to=pos,count=0;
+    for(const ch of row.b.slice(pos)){
+     if(/[\r\n\u2028\u2029]/u.test(ch))break;
+     to+=ch.length;
+     if(!/\s/u.test(ch))count++;
+     if(count===6||/[。！？!?；;…｡．.]/u.test(ch))break;
+    }
+    heads.push({id,source,stage,from:start,to});
+   }
+   if(pos<end||b===end)right.push({id,source,stage,from:pos,to:end});
+  }
+ }
+ // A head must not mask an actual edit or a different reviewer's colour.
+ for(const head of heads){
+  for(const mark of right){
+   if(mark.from>head.from&&mark.from<head.to)head.to=mark.from;
+  }
+  right.push(head);
+ }
+ const byStart=(a,b)=>a.from-b.from;
+ return {...analysis,left:left.sort(byStart),right:right.sort(byStart)};
+}
 function select(c,pos){return canSwitchChapter(c)&&remote.open(c,pos)}
 function decideReview(id,accept,stage){
  const item=StudioReview.pending(ch).find(p=>p.id===id);

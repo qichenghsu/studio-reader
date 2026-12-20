@@ -874,3 +874,6 @@ body.details-narrow #detailPanel .md-change{padding:12px 14px;gap:8px}
 .art-lead+.line{display:none}
 dialog.wide .dialog-body:has(.static-art){overflow:auto}
 dialog.wide .static-art{min-width:680px}
+#detailPanel .md-change .detail-note{white-space:pre-line;overflow-wrap:anywhere}
+/* Keep the indent clickable without painting it alongside the new text. */
+#right .le-break[data-review-id][data-range-to]:has(+.le-text[data-review-id]){background:transparent}
